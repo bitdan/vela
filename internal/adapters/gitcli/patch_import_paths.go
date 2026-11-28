@@ -116,7 +116,7 @@ func validateImportedPath(root *os.Root, name string, metadata []os.FileInfo) (o
 	return leaf, nil
 }
 
-func (g *Executor) fingerprintImportedPaths(ctx context.Context, repo domain.Repository, doc domain.ImportedPatch, index string, metadata []os.FileInfo, digest hash.Hash) error {
+func (g *Executor) fingerprintImportedPaths(ctx context.Context, repo domain.Repository, doc domain.ImportedPatch, index string, metadata []os.FileInfo, digest hash.Hash, workingDiffers *bool) error {
 	roles, err := importedPatchRoles(doc)
 	if err != nil {
 		return err
@@ -194,7 +194,7 @@ func (g *Executor) fingerprintImportedPaths(ctx context.Context, repo domain.Rep
 				return errors.New("patch import does not support text/encoding/filter attributes")
 			}
 		}
-		version := "missing"
+		version, workingText := "missing", ""
 		if info != nil {
 			if role.modeChange && role.existing && doc.Target == "Working tree" && (info.Mode().Perm()&0111 != 0) != (role.mode == "100755") {
 				return errors.New("working file executable mode changed; refresh the patch preview")
@@ -219,7 +219,7 @@ func (g *Executor) fingerprintImportedPaths(ctx context.Context, repo domain.Rep
 				if err := validateImportedTextEOL(file.New, role, doc.Target == "Working tree"); err != nil {
 					return err
 				}
-				version = file.DiskVersion
+				version, workingText = file.DiskVersion, file.New
 			}
 		}
 		if mode != "" {
@@ -238,6 +238,10 @@ func (g *Executor) fingerprintImportedPaths(ctx context.Context, repo domain.Rep
 				}
 				if err := validateImportedTextEOL(text, role, doc.Target == "Index only"); err != nil {
 					return err
+				}
+				if !role.structural && info != nil && (workingText != text ||
+					runtime.GOOS != "windows" && (info.Mode().Perm()&0100 != 0) != (mode == "100755")) {
+					*workingDiffers = true
 				}
 			}
 		}

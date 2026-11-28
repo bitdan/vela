@@ -14,6 +14,7 @@ const (
 	selectImportedAll      commandID = "patch.import-select-all"
 	clearImportedSelection commandID = "patch.import-clear-selection"
 	toggleImportedReverse  commandID = "patch.import-toggle-reverse"
+	toggleImportedThreeWay commandID = "patch.import-toggle-three-way"
 )
 
 type patchImportRow struct{ file, hunk int }
@@ -24,7 +25,7 @@ type patchImportIdentity struct {
 
 func isPatchSelectionCommand(id commandID) bool {
 	switch id {
-	case toggleImportedFile, toggleImportedHunk, selectImportedAll, clearImportedSelection, toggleImportedReverse:
+	case toggleImportedFile, toggleImportedHunk, selectImportedAll, clearImportedSelection, toggleImportedReverse, toggleImportedThreeWay:
 		return true
 	}
 	return false
@@ -58,6 +59,10 @@ func (a *Workspace) patchSelectionDisabled(id commandID, target commandTarget) s
 func (a *Workspace) runPatchSelection(id commandID, target commandTarget) {
 	s := a.patchImport
 	switch id {
+	case toggleImportedThreeWay:
+		s.doc.ThreeWay = !s.doc.ThreeWay
+		a.reviewSelectedPatch()
+		return
 	case toggleImportedReverse:
 		s.reverse = !s.reverse
 	case selectImportedAll, clearImportedSelection:
@@ -141,6 +146,16 @@ func (a *Workspace) patchSelectionList(c *ui.Context, p tokens) {
 			}
 			if file.Kind != "" {
 				label = s.structuralPatchLabel(file)
+			}
+			if review := s.doc.ThreeWayReview; review != nil {
+				switch review.Files[destination] {
+				case domain.PatchAppliesDirectly:
+					label += " · Applies directly"
+				case domain.PatchMergeClean:
+					label += " · Clean 3-way merge"
+				case domain.PatchMergeConflict:
+					label += " · Expected conflict"
+				}
 			}
 		}
 		target := commandTarget{source: file.Path, index: row.hunk}

@@ -91,7 +91,7 @@ var commands = map[commandID]string{
 	previewShelfHunks: "Choose Shelf Hunks", toggleShelfHunk: "Toggle Shelf Hunk", wholeShelfFile: "Restore Whole Shelved File",
 	applyComparisonFilters: "Apply Comparison Filters", clearComparisonFilters: "Clear Comparison Filters",
 	toggleShelfFile: "Toggle Unshelve File", selectShelfAll: "Select All Unshelve Files", clearShelfSelection: "Clear Unshelve File Selection",
-	toggleImportedFile: "Toggle Imported Patch File", toggleImportedHunk: "Toggle Imported Patch Hunk", selectImportedAll: "Select All Imported Hunks", clearImportedSelection: "Clear Imported Hunk Selection", toggleImportedReverse: "Reverse Imported Patch",
+	toggleImportedFile: "Toggle Imported Patch File", toggleImportedHunk: "Toggle Imported Patch Hunk", selectImportedAll: "Select All Imported Hunks", clearImportedSelection: "Clear Imported Hunk Selection", toggleImportedReverse: "Reverse Imported Patch", toggleImportedThreeWay: "Apply with 3-way merge",
 	configureSigning:      "Configure GPG Key…",
 	confirmCommitWarnings: "Commit Anyway", cancelCommitWarnings: "Cancel Commit Warnings",
 	showTasks: "Task Center", cancelSelectedTask: "Cancel Selected Task", clearTaskHistory: "Clear Completed Tasks",

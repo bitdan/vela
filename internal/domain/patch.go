@@ -8,6 +8,7 @@ type PatchDocument struct {
 	// modification with selectable hunks. Decoded binary bytes never enter editor buffers.
 	Kind, OldPath, Payload string
 	OldMode, NewMode       string
+	OldBlob, NewBlob       string
 	Binary                 bool
 	OldSize, NewSize       int
 	Hunks                  []PatchHunk

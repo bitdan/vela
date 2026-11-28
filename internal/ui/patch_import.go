@@ -2,7 +2,9 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -63,6 +65,15 @@ func (a *Workspace) patchImportDisabled(id commandID) string {
 	}
 	if isPatchSelectionCommand(id) && s.input.Text == "" {
 		return "Read a patch before selecting its changes"
+	}
+	if id == toggleImportedThreeWay {
+		if s.doc.ThreeWayReview == nil {
+			if s.doc.Version != "" && !s.doc.ThreeWay {
+				return application.ErrImportedPatchDirect.Error()
+			}
+			return "Preview this target to check whether it needs a 3-way merge"
+		}
+		return s.doc.ThreeWayReview.DisabledReason
 	}
 	if (id == previewImportedPatch || id == applyImportedPatch) && s.input.Text != "" && s.doc.Text == "" {
 		if s.message != "" {
@@ -172,7 +183,6 @@ func (s *patchImportDialog) setPatchPreview(text string) {
 
 func (a *Workspace) reviewSelectedPatch() {
 	s := a.patchImport
-	a.rebuildImportedPatch()
 	if s.doc.Text == "" {
 		return
 	}
@@ -181,6 +191,7 @@ func (a *Workspace) reviewSelectedPatch() {
 	request := &readRequest{cancel: cancel}
 	s.request = request
 	input, navigation := s.doc, a.repositoryNavigation
+	s.doc.Version, s.ack, s.message = "", false, ""
 	a.ReviewImportedPatch(ctx, s.snapshot, input, func(doc domain.ImportedPatch, err error) {
 		if a.patchImport != s || s.request != request || navigation != a.repositoryNavigation || s.snapshot.Root != a.Model.Active().Repository.Root {
 			return
@@ -190,12 +201,14 @@ func (a *Workspace) reviewSelectedPatch() {
 			err = ctx.Err()
 		}
 		cancel()
+		if doc.Text != "" {
+			s.doc = doc
+		}
 		if err != nil {
 			s.message = "Could not check selected patch · " + err.Error()
 			s.doc.Version = ""
 			return
 		}
-		s.doc, s.message = doc, ""
 	})
 }
 
@@ -270,15 +283,40 @@ func (a *Workspace) applyPatchImport() {
 		if s.doc.Directory != "" {
 			message += " · " + s.doc.Directory
 		}
-		if err != nil {
+		var conflicts *domain.ImportedPatchConflicts
+		if errors.As(err, &conflicts) {
+			message = conflicts.Error() + " · resolve in Changes"
+			a.patchImport = nil
+		} else if err != nil {
 			message = "Patch import stopped · " + err.Error()
+			if s.doc.ThreeWay && refreshErr == nil && updated.Root == s.snapshot.Root {
+				unmerged, staged := 0, 0
+				for _, conflict := range updated.Conflicts {
+					if slices.Contains(s.doc.Paths, conflict.Path) {
+						unmerged++
+					}
+				}
+				for _, file := range updated.Staged {
+					if slices.Contains(s.doc.Paths, file.Path) {
+						staged++
+					}
+				}
+				message += fmt.Sprintf(" · %d staged · %d conflicted after refresh", staged, unmerged)
+				if unmerged > 0 {
+					message += " · resolve in Changes"
+					a.patchImport = nil
+				}
+			}
 			s.message = message
 			s.doc.Version, s.ack = "", false
 		} else {
-			if canceled {
-				message += " · completed after cancellation request"
+			if s.doc.ThreeWay {
+				message = fmt.Sprintf("3-way patch applied · %d clean · 0 conflicted", len(s.doc.Paths))
 			}
 			a.patchImport = nil
+		}
+		if canceled && (err == nil || conflicts != nil) {
+			message += " · completed after cancellation request"
 		}
 		a.finishRepositoryWrite(s.snapshot.Root, updated, refreshErr, message)
 		// Refresh even after failure/cancellation: Git may have written files
@@ -306,7 +344,12 @@ func (a *Workspace) patchImportView(c *ui.Context, p tokens) {
 				reverse := s.reverse
 				ui.Checkbox(c, &reverse, "Apply in reverse (undo selected patch changes)").Label(commandLabel(toggleImportedReverse)).Disabled(s.busy || s.request != nil || s.picking || s.input.Text == "").OnChange(func() { a.run(toggleImportedReverse, commandTarget{}) })
 				a.patchRelocationControls(c, p)
-				ui.Text(c, "Working tree writes local files; Index only writes the index. Verify mapped paths below. HEAD is preserved.").FillWidth().TextColor(p.theme.TextMuted)
+				a.patchThreeWayControls(c, p)
+				effect := "Working tree writes local files; Index only writes the index. Verify mapped paths below. HEAD is preserved."
+				if s.doc.ThreeWay {
+					effect = "3-way merge writes the working tree and Index. Conflicts stay in Changes for resolution."
+				}
+				ui.Text(c, effect).FillWidth().TextColor(p.theme.TextMuted)
 				if s.picking || s.request != nil {
 					ui.Text(c, "Reading and checking patch…")
 				}
@@ -351,5 +394,19 @@ func (a *Workspace) patchImportView(c *ui.Context, p tokens) {
 		} else {
 			a.stopPatchImport()
 		}
+	}
+}
+
+func (a *Workspace) patchThreeWayControls(c *ui.Context, p tokens) {
+	s := a.patchImport
+	if s.doc.ThreeWayReview == nil {
+		return
+	}
+	reason := a.patchImportDisabled(toggleImportedThreeWay)
+	checked := s.doc.ThreeWay
+	label := commandLabel(toggleImportedThreeWay)
+	ui.Checkbox(c, &checked, label).Disabled(reason != "").Tooltip(reason).OnChange(func() { a.run(toggleImportedThreeWay, commandTarget{}) })
+	if reason := s.doc.ThreeWayReview.DisabledReason; reason != "" {
+		ui.Text(c, reason).FillWidth().TextColor(p.theme.TextMuted)
 	}
 }
