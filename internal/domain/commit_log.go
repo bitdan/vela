@@ -3,9 +3,18 @@ package domain
 // CommitLogSnapshot fixes the reachable commit set and labels for every page.
 // Tips contain commit OIDs, never mutable ref names. Treat snapshots as immutable.
 type CommitLogSnapshot struct {
-	Tips     []string
-	Refs     map[string][]string
-	Boundary string
+	Tips        []string
+	Refs        map[string][]string
+	Boundary    string
+	Text        CommitLogTextFilter
+	ExcludeTip  string
+	FirstParent bool
+}
+
+// CommitLogTextFilter is applied to the frozen walk before page offsets.
+type CommitLogTextFilter struct {
+	Text                       string
+	Regex, MatchCase, HashOnly bool
 }
 
 type CommitLogPage struct {

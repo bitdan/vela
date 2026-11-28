@@ -115,6 +115,7 @@ func (a *Workspace) selectRepository(index int) {
 	stopRead(&a.repositoryFileRead)
 	a.Model.Switch(index)
 	a.syncBackgroundRepository()
+	a.loadPendingLogText()
 	if root := a.Model.Active().Repository.Root; root != "" {
 		a.lastRealRoot = root
 	}

@@ -12,6 +12,7 @@ import (
 const (
 	loadMoreCommits  commandID = "history.load-more-commits"
 	cancelLogLoading commandID = "history.cancel-log-loading"
+	mainLogPageSize            = 500
 )
 
 func (a *Workspace) commitLogDisabled(id commandID) string {
@@ -30,10 +31,18 @@ func (a *Workspace) commitLogDisabled(id commandID) string {
 	if a.logRead != nil {
 		return "History is loading"
 	}
-	if !a.Model.Active().Repository.LogHasMore {
+	if !a.mainLogHasMore() {
 		return "All history is loaded"
 	}
 	return ""
+}
+
+func (a *Workspace) mainLogHasMore() bool {
+	if a.searchingMainLog() {
+		text := &a.repo().logText
+		return text.pending || text.more
+	}
+	return a.Model.Active().Repository.LogHasMore
 }
 
 func (a *Workspace) loadMoreCommits() {
@@ -41,12 +50,18 @@ func (a *Workspace) loadMoreCommits() {
 		return
 	}
 	repo := a.Model.Active().Repository
-	offset := len(repo.History)
+	searching := a.searchingMainLog()
+	history, _, _ := a.mainLogHistory()
+	offset := len(history)
+	snapshot := repo.LogSnapshot
+	if searching {
+		snapshot = a.mainLogSnapshot(repo)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	request := &readRequest{cancel: cancel}
 	a.logRead = request
 	a.repo().logError = ""
-	a.ReadRepositoryLog(ctx, repo.Root, repo.LogSnapshot, offset, 500, func(page domain.CommitLogPage, err error) {
+	a.ReadRepositoryLog(ctx, repo.Root, snapshot, offset, mainLogPageSize, func(page domain.CommitLogPage, err error) {
 		if a.logRead != request || a.Model.Active().Repository.Root != repo.Root {
 			return
 		}
@@ -59,12 +74,13 @@ func (a *Workspace) loadMoreCommits() {
 			r.logError = "Could not load commits · " + err.Error()
 			return
 		}
-		if len(s.Repository.History) != offset || len(page.Commits) > 500 || len(page.Commits) == 0 && page.HasMore {
+		current, _, _ := a.mainLogHistory()
+		if len(current) != offset || len(page.Commits) > mainLogPageSize || len(page.Commits) == 0 && page.HasMore {
 			r.logError = "Git returned an invalid commit log page; refresh the Log"
 			return
 		}
 		seen := make(map[string]bool, offset+len(page.Commits))
-		for _, commit := range s.Repository.History {
+		for _, commit := range current {
 			seen[commit.Hash] = true
 		}
 		for _, commit := range page.Commits {
@@ -75,34 +91,72 @@ func (a *Workspace) loadMoreCommits() {
 			seen[commit.Hash] = true
 		}
 		// Keep snapshots captured by other operations immutable.
-		history := make([]domain.Commit, offset+len(page.Commits))
-		copy(history, s.Repository.History)
-		copy(history[offset:], page.Commits)
+		history := append(append(make([]domain.Commit, 0, offset+len(page.Commits)), current...), page.Commits...)
 		domain.ReconnectCommitLog(history)
-		s.Repository.History, s.Repository.LogHasMore = history, page.HasMore
-		r.rebuildCommitLog(s.Repository)
+		if searching {
+			r.logText.commits, r.logText.more, r.logText.pending = history, page.HasMore, false
+			r.logText.children = logChildren(history)
+			r.logText.graph, r.logText.graphWidth = buildGraph(history), logGraphWidth(history)
+			r.lastQuery = ""
+			r.detailsBranches.index = -1
+			if snapshot.Text.HashOnly && len(history) == 1 {
+				a.selectMainLogCommit(0)
+				r.logScroll = true
+			}
+		} else {
+			s.Repository.History, s.Repository.LogHasMore = history, page.HasMore
+			r.rebuildCommitLog(s.Repository)
+		}
 	})
 }
 
+func logGraphWidth(history []domain.Commit) float32 {
+	width := float32(graphWidth)
+	for _, commit := range history {
+		width = max(width, float32(graphStart+min(commit.Lane, lastGraphLane)*graphStep+graphStart))
+	}
+	return width
+}
+
+func logChildren(history []domain.Commit) [][]int {
+	children := make([][]int, len(history))
+	for i, commit := range history {
+		for _, parent := range commit.Parents {
+			children[parent] = append(children[parent], i)
+		}
+	}
+	return children
+}
+
 func (a *Workspace) commitLogFooter(c *ui.Context, p tokens) {
-	r, repo := a.repo(), a.Model.Active().Repository
+	r := a.repo()
+	history, _, _ := a.mainLogHistory()
+	searching := a.searchingMainLog()
 	ui.Column(c).FillWidth().Padding(0, gap).Gap(2).Children(func() {
 		if r.logError != "" {
 			ui.Text(c, r.logError).FillWidth().SingleLine().Ellipsis("…").Tooltip(r.logError).TextColor(p.theme.Danger)
 		}
 		ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Center).Children(func() {
-			label := fmt.Sprintf("%d commits loaded", len(repo.History))
-			if repo.LogHasMore {
-				label += " · filters apply to loaded commits"
+			label := fmt.Sprintf("%d commits loaded", len(history))
+			if searching {
+				label = fmt.Sprintf("%d search results loaded", len(history))
+			} else if a.mainLogHasMore() {
+				label += " · other filters use loaded commits"
 			}
 			ui.Text(c, label).Grow(1).SingleLine().Ellipsis("…").Tooltip(label).TextColor(p.theme.TextMuted)
 			if a.logRead != nil {
-				ui.Text(c, "Loading commits…").TextColor(p.theme.TextMuted)
+				progress := "Loading commits…"
+				if searching {
+					progress = "Searching commits…"
+				}
+				ui.Text(c, progress).TextColor(p.theme.TextMuted)
 				a.button(c, cancelLogLoading, "Cancel")
-			} else if repo.LogHasMore {
+			} else if a.mainLogHasMore() {
 				label := "Load More"
 				if r.logError != "" {
 					label = "Retry"
+				} else if searching && r.logText.pending {
+					label = "Search"
 				}
 				a.button(c, loadMoreCommits, label)
 			}

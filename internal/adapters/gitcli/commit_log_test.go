@@ -164,3 +164,134 @@ func TestCommitLogPageRejectsInvalidQueryAndCancellation(t *testing.T) {
 		t.Fatalf("cancel lost: %v", err)
 	}
 }
+
+func TestCommitLogSearchFullMessageBeforePaging(t *testing.T) {
+	t.Parallel()
+	f := newWorkflow(t)
+	f.write("含 空格.txt", "first\n")
+	f.git("add", "--", "含 空格.txt")
+	f.git("commit", "-m", "older subject", "-m", "中文 Needle.[x]\n--all is message text")
+	older := f.git("rev-parse", "HEAD")
+	f.git("commit", "--allow-empty", "-m", "other subject", "-m", "needleZx")
+	other := f.git("rev-parse", "HEAD")
+	var input strings.Builder
+	fmt.Fprintf(&input, "commit refs/heads/main\ncommitter Test <test@example.test> 1800000000 +0000\ndata 6\nrecent\nfrom %s\n\n", other)
+	for i := 1; i < 500; i++ {
+		fmt.Fprintf(&input, "commit refs/heads/main\ncommitter Test <test@example.test> %d +0000\ndata 6\nrecent\n\n", 1800000000+i)
+	}
+	cmd := exec.Command("git", "fast-import", "--quiet")
+	cmd.Dir, cmd.Stdin = f.root, strings.NewReader(input.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %s %v", out, err)
+	}
+	f.write("含 空格.txt", "worktree edit\n")
+	r := f.read()
+	index, status := f.git("write-tree"), f.git("status", "--porcelain=v1")
+	if len(r.History) != 500 || !r.LogHasMore || r.History[499].Hash == older {
+		t.Fatal("fixture did not place the target beyond the first page")
+	}
+	for _, tc := range []struct {
+		name       string
+		filter     domain.CommitLogTextFilter
+		offset     int
+		want       string
+		more, fail bool
+	}{
+		{name: "body literal", filter: domain.CommitLogTextFilter{Text: "needle.[x]"}, want: older},
+		{name: "case", filter: domain.CommitLogTextFilter{Text: "needle.[x]", MatchCase: true}},
+		{name: "regex lookahead", filter: domain.CommitLogTextFilter{Text: "[Nn]eedle.*x", Regex: true}, want: other, more: true},
+		{name: "filtered offset", filter: domain.CommitLogTextFilter{Text: "[Nn]eedle.*x", Regex: true}, offset: 1, want: older},
+		{name: "flag as text", filter: domain.CommitLogTextFilter{Text: "--all"}, want: older},
+		{name: "hash", filter: domain.CommitLogTextFilter{Text: older[:12]}, want: older},
+		{name: "invalid regex", filter: domain.CommitLogTextFilter{Text: "[", Regex: true}, fail: true},
+		{name: "NUL", filter: domain.CommitLogTextFilter{Text: "a\x00b"}, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot := r.LogSnapshot
+			snapshot.Text = tc.filter
+			page, err := f.g.ReadCommitLog(context.Background(), r.Root, snapshot, tc.offset, 1)
+			if tc.fail {
+				if err == nil {
+					t.Fatal("invalid search succeeded")
+				}
+				return
+			}
+			count := 0
+			if tc.want != "" {
+				count = 1
+			}
+			if err != nil || len(page.Commits) != count || page.HasMore != tc.more || tc.want != "" && page.Commits[0].Hash != tc.want {
+				t.Fatalf("search: %+v %v (want %s)", page, err, tc.want)
+			}
+		})
+	}
+	if f.git("rev-parse", "HEAD") != r.Head || f.git("write-tree") != index || f.git("status", "--porcelain=v1") != status {
+		t.Fatal("search changed HEAD, Index or worktree")
+	}
+	if data, err := os.ReadFile(filepath.Join(r.Root, "含 空格.txt")); err != nil || string(data) != "worktree edit\n" {
+		t.Fatalf("search changed worktree bytes: %q %v", data, err)
+	}
+}
+
+func TestCommitLogSearchKeepsFrozenBranchScope(t *testing.T) {
+	t.Parallel()
+	f := newWorkflow(t)
+	f.git("checkout", "-b", "side")
+	f.write("topic.txt", "topic\n")
+	f.git("add", "--", "topic.txt")
+	f.git("commit", "-m", "topic", "-m", "shared needle")
+	side := f.git("rev-parse", "HEAD")
+	f.git("checkout", "main")
+	f.git("commit", "--allow-empty", "-m", "main", "-m", "shared needle")
+	main := f.git("rev-parse", "HEAD")
+	f.git("merge", "--no-ff", "--no-edit", "side")
+	// Git can store this path even on Windows, where it cannot be checked out.
+	importInput := fmt.Sprintf("commit refs/heads/unusual\ncommitter Test <test@example.test> 1800000000 +0000\ndata 11\nline marker\nfrom %s\nM 100644 inline \"with\\nnewline.txt\"\ndata 4\ntext\n\n", f.git("rev-parse", "HEAD"))
+	cmd := exec.Command("git", "-c", "core.protectNTFS=false", "fast-import", "--quiet")
+	cmd.Dir, cmd.Stdin = f.root, strings.NewReader(importInput)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %s %v", out, err)
+	}
+	r := f.read()
+	f.git("commit", "--allow-empty", "-m", "outside snapshot", "-m", "shared needle")
+	head, index, status := f.git("rev-parse", "HEAD"), f.git("write-tree"), f.git("status", "--porcelain=v1")
+	snapshot := r.LogSnapshot
+	snapshot.Tips = []string{r.Head}
+	snapshot.FirstParent = true
+	snapshot.Text.Text = "shared needle"
+	page, err := f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 1 || page.Commits[0].Hash != main || page.HasMore {
+		t.Fatalf("first-parent search escaped the frozen walk: %+v %v", page, err)
+	}
+	snapshot.Text = domain.CommitLogTextFilter{Text: side[:12], HashOnly: true}
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 0 {
+		t.Fatalf("hash search escaped first parent: %+v %v", page, err)
+	}
+	snapshot.FirstParent = false
+	snapshot.ExcludeTip = side
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 0 {
+		t.Fatalf("hash search escaped range exclusion: %+v %v", page, err)
+	}
+	snapshot.ExcludeTip = ""
+	snapshot.Text.Text = head
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 0 {
+		t.Fatalf("hash search followed a moved ref: %+v %v", page, err)
+	}
+	snapshot = r.LogSnapshot
+	snapshot.Text.Text = "line marker"
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 1 || len(page.Commits[0].Files) != 1 || page.Commits[0].Files[0].Path != "with\nnewline.txt" {
+		t.Fatalf("search lost the NUL-delimited path: %+v %v", page, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := f.g.ReadCommitLog(ctx, r.Root, snapshot, 0, 500); !errors.Is(err, context.Canceled) {
+		t.Fatalf("search cancellation was lost: %v", err)
+	}
+	if f.git("rev-parse", "HEAD") != head || f.git("write-tree") != index || f.git("status", "--porcelain=v1") != status {
+		t.Fatal("search changed HEAD, Index or worktree")
+	}
+}

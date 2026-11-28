@@ -26,10 +26,13 @@ func sequenceActionLabel(repo domain.Repository, id commandID) string {
 }
 
 func (a *Workspace) operationCommit(target commandTarget) (domain.Commit, bool) {
-	history := a.Model.Active().Repository.History
-	index := a.Model.Active().Commit
+	history, index, _ := a.mainLogHistory()
 	if target.source != "" {
 		index = slices.IndexFunc(history, func(c domain.Commit) bool { return c.Hash == target.source })
+		if index < 0 && a.searchingMainLog() {
+			history = a.Model.Active().Repository.History
+			index = slices.IndexFunc(history, func(c domain.Commit) bool { return c.Hash == target.source })
+		}
 	} else if selected := a.repo().log.Selected; selected != nil && *selected < 0 {
 		return domain.Commit{}, false
 	}

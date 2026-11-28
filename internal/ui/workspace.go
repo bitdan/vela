@@ -91,6 +91,7 @@ type repoView struct {
 	workingChosen, stagedChosen                       ui.Selection[string]
 	workingIndex, stagedIndex, branchIndex, fileIndex int
 	logQuery, branchQuery                             string
+	logText                                           mainLogTextSearch
 	branchSearchFocus                                 bool
 	branchResultIndex                                 int
 	filteredLog                                       []int
@@ -248,17 +249,16 @@ func newRepoView(repo domain.Repository, layout application.Layout) repoView {
 // scroll/focus state, selections or editor buffers when another page arrives.
 func (r *repoView) rebuildCommitLog(repo domain.Repository) {
 	history := repo.History
-	r.children = make([][]int, len(history))
+	r.children = logChildren(history)
 	r.graphRows = buildGraph(history)
-	r.graphWidth = graphWidth
+	r.graphWidth = logGraphWidth(history)
 	r.logFirstParentRows = firstParentRows(history, repo.CurrentBranch)
 	r.logAuthors, r.logRefs, r.logFilePaths = nil, nil, nil
 	r.filteredLog, r.lastQuery = nil, ""
 	paths := make(map[string]bool)
 	authors := make(map[string]bool)
 	refs := make(map[string]bool)
-	for child, commit := range history {
-		r.graphWidth = max(r.graphWidth, float32(graphStart+min(commit.Lane, lastGraphLane)*graphStep+graphStart))
+	for _, commit := range history {
 		if commit.Author != "" && !authors[commit.Author] {
 			authors[commit.Author] = true
 			r.logAuthors = append(r.logAuthors, commit.Author)
@@ -274,9 +274,6 @@ func (r *repoView) rebuildCommitLog(repo domain.Repository) {
 				refs[ref] = true
 				r.logRefs = append(r.logRefs, ref)
 			}
-		}
-		for _, parent := range commit.Parents {
-			r.children[parent] = append(r.children[parent], child)
 		}
 	}
 }
@@ -303,7 +300,7 @@ func (a *Workspace) View(c *ui.Context) {
 	if !c.WindowActive() {
 		a.shiftTaps = shiftGesture{}
 	}
-	ui.Column(c).Fill().Background(p.editor).TabStop(false).AutoFocus().
+	window := ui.Column(c).Fill().Background(p.editor).TabStop(false).AutoFocus().
 		ObserveInput(a.observeSearchShortcut).Children(func() {
 		a.toolbar(c, p)
 		divider(c, p)
@@ -331,6 +328,10 @@ func (a *Workspace) View(c *ui.Context) {
 		divider(c, p)
 		a.statusBar(c, p)
 	})
+	if a.Layout.HideGit || a.tasksOpen || a.repo().consoleOpen {
+		a.repo().logText.compactOpen = false
+		a.observeLogTextFocus(window, false)
+	}
 	if a.pending != nil {
 		action := a.pending
 		a.pending = nil

@@ -46,12 +46,12 @@ func containingBranches(repo domain.Repository, children [][]int, index int) []s
 	return names
 }
 
-func (a *Workspace) commitSummary(c *ui.Context, p tokens, repo domain.Repository, index int) {
+func (a *Workspace) commitSummary(c *ui.Context, p tokens, repo domain.Repository, index int, children [][]int) {
 	r := a.repo()
 	entry := repo.History[index]
 	branches := &r.detailsBranches
 	if branches.index != index {
-		*branches = commitBranchDetails{index: index, names: containingBranches(repo, r.children, index)}
+		*branches = commitBranchDetails{index: index, names: containingBranches(repo, children, index)}
 	}
 	ui.Scroll(c.Key(entry.Hash)).Fill().Label("Commit Details").Background(p.panel).Children(func() {
 		ui.Column(c).FillWidth().Padding(inset).Gap(gap).Children(func() {

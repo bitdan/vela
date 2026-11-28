@@ -49,8 +49,7 @@ func flatToolMenuState(c *ui.Context, p tokens, label, text string, icon *ui.SVG
 }
 
 func flatToolButton(c *ui.Context, p tokens, label, text string, icon *ui.SVG) ui.Element {
-	button := ui.ButtonBase(c.Key(label)).Height(controlHeight).Padding(0, gap).Gap(4).
-		Row().AlignItems(ui.Center).Label(label).Radius(5)
+	button := flatToolButtonBase(c, label).Height(controlHeight).Gap(4)
 	button.Children(func() {
 		if icon != nil {
 			ui.Icon(c, icon).Size(14, 14).TextColor(p.theme.TextMuted)
@@ -59,6 +58,10 @@ func flatToolButton(c *ui.Context, p tokens, label, text string, icon *ui.SVG) u
 		ui.Text(c, "⌄").TextColor(p.theme.TextMuted)
 	})
 	return button
+}
+
+func flatToolButtonBase(c *ui.Context, label string) ui.Element {
+	return ui.ButtonBase(c.Key(label)).Padding(0, gap).Row().AlignItems(ui.Center).Label(label).Radius(logToolbarRadius)
 }
 
 func toolbarPopoverMenu(button ui.Element, p tokens, build func(*ui.Menu)) bool {

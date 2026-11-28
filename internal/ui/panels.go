@@ -225,13 +225,25 @@ func (a *Workspace) git(c *ui.Context, p tokens) {
 			a.consolePanel(c, p)
 			return
 		}
+		w, _ := c.Size()
+		logWidth := w - activityWidth - 1
+		splitFirst := func(width, percent float32) float32 {
+			minimum := p.theme.Space(10)
+			return max(minimum, min((width-1)*percent/100, width-1-minimum))
+		}
+		if !a.Layout.HideBranches {
+			logWidth -= splitFirst(logWidth, a.Layout.Branches) + 1
+		}
+		if !a.Layout.HideDetails {
+			logWidth = splitFirst(logWidth, a.Layout.Log)
+		}
 		logAndDetails := func() {
 			if a.Layout.HideDetails {
-				a.commitLog(c, p)
+				a.commitLog(c, p, logWidth)
 				return
 			}
 			ui.SplitPercent(c, &a.Layout.Log, func() {
-				a.commitLog(c, p)
+				a.commitLog(c, p, logWidth)
 			}, func() {
 				a.commitDetails(c, p)
 			}).SplitReset(64).Fill()
@@ -247,6 +259,7 @@ func (a *Workspace) git(c *ui.Context, p tokens) {
 	if panel.FocusWithin() {
 		a.markShortcutScope(application.KeymapToolWindow)
 	}
+	panel.OnShortcut(ui.Ctrl, ui.KeyL, func() { a.run(focusLogText, commandTarget{}) })
 }
 
 func displayBranch(name string) string {
@@ -281,99 +294,20 @@ func (a *Workspace) branchList(c *ui.Context, p tokens) {
 	})
 }
 
-func (a *Workspace) branchRows(c *ui.Context, p tokens) {
+func (a *Workspace) mainLogHasLocalFilters() bool {
 	s, r := a.Model.Active(), a.repo()
-	ui.Column(c).Grow(1).FillHeight().Children(func() {
-		ui.Row(c).Height(headerHeight).FillWidth().Padding(0, gap).AlignItems(ui.Center).Children(func() {
-			search := ui.TextInput(c, &r.branchQuery).Label("Filter branches").Placeholder("Branch or tag").Grow(1)
-			if r.branchSearchFocus {
-				search.Focus()
-				r.branchSearchFocus = false
-			}
-		})
-		divider(c, p)
-		query := strings.ToLower(strings.TrimSpace(r.branchQuery))
-		outline := r.branchOutline()
-		tree := newFolderTree()
-		for _, group := range []string{"Local", "Remote", "Tags"} {
-			for _, name := range s.Repository.Branches {
-				if repoBranchGroup(s.Repository, name) != group || !strings.Contains(strings.ToLower(displayBranch(name)), query) {
-					continue
-				}
-				parent := tree.folder("", group, folderNode)
-				dir := path.Dir(displayBranch(name))
-				if dir != "." {
-					for segment := range strings.SplitSeq(dir, "/") {
-						parent = tree.folder(parent, segment, folderNode)
-					}
-				}
-				tree.add(parent, name)
-			}
-		}
-		outline.prepare(c, p, tree)
-		outline.List.Selected = &r.branchIndex
-		if query != "" {
-			outline.List.Selected = &r.branchResultIndex
-		}
-		outline.List.Label = func(i int) string {
-			item := outline.Item(i)
-			if group, ok := tree.folders[item]; ok {
-				return group.name
-			}
-			return displayBranch(item)
-		}
-		ui.Text(c, "HEAD  ·  "+s.Repository.CurrentBranch).FontSize(p.textSize(smallText)).Bold().Padding(gap, inset)
-		currentBranch := func() string {
-			i := *outline.List.Selected
-			if i >= 0 && i < outline.Rows() {
-				item := outline.Item(i)
-				if _, isGroup := tree.folders[item]; !isGroup {
-					return item
-				}
-			}
-			return ""
-		}
-		list := ui.Outline(c.Key(query != ""), &outline.OutlineState, tree.roots, func(item string) []string { return tree.children[item] }, func(name string) {
-			if group, ok := tree.folders[name]; ok {
-				ui.Row(c).Grow(1).Height(rowHeight).Gap(gap).AlignItems(ui.Center).Children(func() {
-					if tree.parent[name] != "" {
-						folderIcon(c, p, folderNode)
-					}
-					ui.Text(c, group.name).Label("Branch folder " + strings.ReplaceAll(strings.TrimPrefix(name, "\x00"), "\x00", "/")).SingleLine().Ellipsis("…")
-				})
-				return
-			}
-			icon, color := branchIcon, p.theme.TextMuted
-			if branchGroup(name) == "Tags" {
-				icon = tagIcon
-			}
-			if name == s.Repository.CurrentBranch {
-				icon, color = favoriteIcon, p.favorite
-			}
-			ui.Row(c).Grow(1).Height(rowHeight).Gap(5).AlignItems(ui.Center).
-				ContextMenu(func(m *ui.Menu) { a.branchMenu(m, name) }).Children(func() {
-				ui.Icon(c, icon).Size(14, 14).TextColor(color)
-				ui.Text(c, path.Base(displayBranch(name))).Label(displayBranch(name)).Tooltip(displayBranch(name)).SingleLine().Ellipsis("…")
-			})
-		}).Grow(1).FillWidth().Label("Branches list").ContextMenu(func(m *ui.Menu) {
-			if name := currentBranch(); name != "" {
-				a.branchMenu(m, name)
-			}
-		})
-		if name := currentBranch(); list.Changed() && name != "" {
-			a.run(selectBranch, commandTarget{source: name})
-		}
-		if len(tree.roots) == 0 {
-			list.Children(func() { ui.Text(c, "No matching branches").Padding(inset).TextColor(p.theme.TextMuted) })
-		}
-	})
+	return !a.searchingMainLog() && (r.logText.filter.Text != "" || r.logRef != "" || r.logExcludeRef != "" || r.logFirstParent) ||
+		r.logAuthor != "" || r.logDate.preset != "" || strings.TrimSpace(r.logPath) != "" || r.logHistoryPath != "" ||
+		r.logHideRoot || r.logNoMerges || s.Repository.Root != "" && !r.logTopo
 }
 
-func (a *Workspace) commitLog(c *ui.Context, p tokens) {
+func (a *Workspace) commitLog(c *ui.Context, p tokens, width float32) {
 	s, r := a.Model.Active(), a.repo()
-	history := s.Repository.History
-	ui.Column(c).Fill().Label("Commit Log / Graph").Children(func() {
-		a.logFilters(c, p)
+	history, selectedCommit, children := a.mainLogHistory()
+	searching := a.searchingMainLog()
+	ui.Column(c).Fill().Label("Commit Log / Graph").
+		OnShortcut(ui.Cmd, ui.KeyF, func() { a.run(goToLogRef, commandTarget{}) }).Children(func() {
+		a.logFilters(c, p, width)
 		if s.Repository.Root != "" {
 			defer a.commitLogFooter(c, p)
 		}
@@ -387,11 +321,18 @@ func (a *Workspace) commitLog(c *ui.Context, p tokens) {
 			a.button(c, retryHistory, "Retry history")
 			return
 		}
-		query := strings.ToLower(strings.TrimSpace(r.logQuery))
 		pathQuery := strings.ToLower(strings.TrimSpace(r.logPath))
 		if len(history) == 0 {
-			ui.Text(c, "No commits yet").Padding(inset).TextColor(p.theme.TextMuted)
+			if !searching {
+				ui.Text(c, "No commits yet").Padding(inset).TextColor(p.theme.TextMuted)
+			} else if !r.logText.pending {
+				ui.Text(c, "No matching commits").Padding(inset).TextColor(p.theme.TextMuted)
+			}
 			return
+		}
+		latest := history[0].Timestamp
+		if len(s.Repository.History) != 0 {
+			latest = s.Repository.History[0].Timestamp
 		}
 		if r.logHistoryPath != "" {
 			ui.Row(c).FillWidth().Padding(0, gap).AlignItems(ui.Center).Children(func() {
@@ -399,24 +340,33 @@ func (a *Workspace) commitLog(c *ui.Context, p tokens) {
 				ui.Button(c, "Clear File History").OnClick(func() { r.logHistoryPath = "" })
 			})
 		}
-		key := fmt.Sprintf("%q:%q:%q:%q:%q:%q:%t:%t:%t:%t:%t:%v", query, r.logAuthor, r.logRef, pathQuery, r.logHistoryPath, r.logExcludeRef, r.logHideRoot, r.logFirstParent, r.logNoMerges, r.logTopo, r.logView.timestamps, r.logDate)
-		filteredView := query != "" || r.logAuthor != "" || r.logRef != "" || r.logExcludeRef != "" || r.logDate.preset != "" || pathQuery != "" || r.logHistoryPath != "" || r.logHideRoot || r.logFirstParent || r.logNoMerges || (s.Repository.Root != "" && !r.logTopo)
+		key := fmt.Sprintf("%v:%q:%q:%q:%q:%q:%t:%t:%t:%t:%t:%v", r.logText.filter, r.logAuthor, r.logRef, pathQuery, r.logHistoryPath, r.logExcludeRef, r.logHideRoot, r.logFirstParent, r.logNoMerges, r.logTopo, r.logView.timestamps, r.logDate)
+		filteredView := a.mainLogHasLocalFilters()
 		if key != r.lastQuery {
 			r.filteredLog = nil
 			if filteredView {
-				reachable := reachableCommits(history, r.logRef)
-				excluded := reachableCommits(history, r.logExcludeRef)
-				firstParents := r.logFirstParentRows
-				if r.logFirstParent && r.logRef != "" {
-					firstParents = firstParentRows(history, r.logRef)
+				var reachable, excluded, firstParents []bool
+				if !searching {
+					reachable = reachableCommits(history, r.logRef)
+					excluded = reachableCommits(history, r.logExcludeRef)
+					if r.logFirstParent {
+						firstParents = r.logFirstParentRows
+						if r.logRef != "" {
+							firstParents = firstParentRows(history, r.logRef)
+						}
+					}
+				}
+				matches := demoLogTextMatcher(domain.CommitLogTextFilter{})
+				if s.Repository.Root == "" {
+					matches = demoLogTextMatcher(r.logText.filter)
 				}
 				for i, commit := range history {
-					if r.logHideRoot || (r.logNoMerges && commit.Merge) || (r.logFirstParent && !firstParents[i]) {
+					if r.logHideRoot || (r.logNoMerges && commit.Merge) || (firstParents != nil && !firstParents[i]) {
 						continue
 					}
-					if (strings.Contains(strings.ToLower(commit.Subject), query) || strings.Contains(commit.Hash, query)) &&
+					if matches(commit) &&
 						(r.logAuthor == "" || r.logAuthor == commit.Author) &&
-						r.logDate.includes(logTimestamp(commit, r.logView.timestamps), history[0].Timestamp) &&
+						r.logDate.includes(logTimestamp(commit, r.logView.timestamps), latest) &&
 						(reachable == nil || reachable[i]) && (excluded == nil || !excluded[i]) &&
 						(r.logHistoryPath == "" || slices.ContainsFunc(commit.Files, func(file domain.File) bool {
 							return file.Path == r.logHistoryPath || file.OldPath == r.logHistoryPath
@@ -434,7 +384,7 @@ func (a *Workspace) commitLog(c *ui.Context, p tokens) {
 			r.lastQuery = key
 		}
 		count := len(history)
-		selected := s.Commit
+		selected := selectedCommit
 		index := func(i int) int { return i }
 		if filteredView {
 			filtered := r.filteredLog
@@ -442,7 +392,7 @@ func (a *Workspace) commitLog(c *ui.Context, p tokens) {
 			index = func(i int) int { return filtered[i] }
 			selected = -1
 			for i, j := range r.filteredLog {
-				if j == s.Commit {
+				if j == selectedCommit {
 					selected = i
 					break
 				}
@@ -459,7 +409,7 @@ func (a *Workspace) commitLog(c *ui.Context, p tokens) {
 		r.log.Key = func(i int) any { return history[index(i)].Hash }
 		r.log.Label = func(i int) string { return history[index(i)].Subject }
 		list := ui.List(c, &r.log, count, func(i int) {
-			a.logRow(c, p, history[index(i)], history[0].Timestamp, i, index(i), index(i) == s.Commit || r.logChosen.Has(history[index(i)].Hash), filteredView)
+			a.logRow(c, p, history[index(i)], latest, i, index(i), index(i) == selectedCommit || r.logChosen.Has(history[index(i)].Hash), filteredView)
 		}).Grow(1).FillWidth().Label("Commit log").ContextMenu(func(m *ui.Menu) {
 			if selected >= 0 && selected < count {
 				a.logMenu(m, index(selected), history[index(selected)])
@@ -480,13 +430,13 @@ func (a *Workspace) commitLog(c *ui.Context, p tokens) {
 			if r.log.Shortcut(c, 0, ui.KeyRight) && len(entry.Parents) > 0 {
 				a.run(goParent, commandTarget{index: entry.Parents[0]})
 			}
-			if r.log.Shortcut(c, 0, ui.KeyLeft) && len(r.children[commitIndex]) > 0 {
-				a.run(goChild, commandTarget{index: r.children[commitIndex][0]})
+			if r.log.Shortcut(c, 0, ui.KeyLeft) && len(children[commitIndex]) > 0 {
+				a.run(goChild, commandTarget{index: children[commitIndex][0]})
 			}
 			if r.log.Shortcut(c, ui.Cmd|ui.Alt|ui.Shift, ui.KeyC) {
 				a.run(copyHash, commandTarget{source: entry.Hash})
 			}
-			if r.logScroll && commitIndex == s.Commit {
+			if r.logScroll && commitIndex == selectedCommit {
 				r.log.ScrollTo(selected, ui.Center)
 				r.logScroll = false
 			}
@@ -558,10 +508,14 @@ func (a *Workspace) logRow(c *ui.Context, p tokens, entry domain.Commit, latest 
 			}
 		}
 		graph := graphRow{}
-		if !filtered {
-			graph = r.graphRows[commitIndex]
+		width, rows := r.graphWidth, r.graphRows
+		if a.searchingMainLog() {
+			width, rows = r.logText.graphWidth, r.logText.graph
 		}
-		ui.Box(c).Width(r.graphWidth).Shrink(0).FillHeight().Label("Commit graph " + entry.Hash).Draw(func(painter *ui.Painter, box ui.Rect) {
+		if !filtered {
+			graph = rows[commitIndex]
+		}
+		ui.Box(c).Width(width).Shrink(0).FillHeight().Label("Commit graph " + entry.Hash).Draw(func(painter *ui.Painter, box ui.Rect) {
 			drawCommit(painter, box, p, entry, graph)
 		})
 		refLabel := func() {
@@ -615,13 +569,13 @@ func (a *Workspace) logRow(c *ui.Context, p tokens, entry domain.Commit, latest 
 
 func (a *Workspace) commitDetails(c *ui.Context, p tokens) {
 	s, r := a.Model.Active(), a.repo()
-	history := s.Repository.History
-	if s.HistoryState != application.HistoryReady || s.Commit < 0 || s.Commit >= len(history) {
+	history, selected, children := a.mainLogHistory()
+	if s.HistoryState != application.HistoryReady || selected < 0 || selected >= len(history) {
 		heading(c, p, "Commit Details", "")
 		ui.Text(c, "Select a commit").Padding(inset).TextColor(p.theme.TextMuted)
 		return
 	}
-	entry := history[s.Commit]
+	entry := history[selected]
 	if r.historicalSelectionRevision != entry.Hash {
 		r.historicalChosen.Clear()
 		r.historicalSelectionRevision = entry.Hash
@@ -643,7 +597,7 @@ func (a *Workspace) commitDetails(c *ui.Context, p tokens) {
 	filePanel := func() {
 		ui.Column(c).Fill().Children(func() {
 			a.historicalToolbar(c, p, entry.Hash, files)
-			a.fileList(c.Key(entry.Hash), p, "Changed Files", entry.Hash, "No changed files", files, &r.files, &r.fileIndex, &s.Historical, &r.historicalChosen)
+			a.fileList(c.Key(entry.Hash), p, "Changed Files", entry.Hash, "No changed files", files, &r.files, &r.fileIndex, a.mainLogHistorical(), &r.historicalChosen)
 		})
 	}
 	if r.historyHideDetails {
@@ -651,6 +605,8 @@ func (a *Workspace) commitDetails(c *ui.Context, p tokens) {
 		return
 	}
 	ui.SplitVerticalPercent(c, &a.Layout.Files, filePanel, func() {
-		a.commitSummary(c, p, s.Repository, s.Commit)
+		repo := s.Repository
+		repo.History = history
+		a.commitSummary(c, p, repo, selected, children)
 	}).SplitReset(54).Fill()
 }

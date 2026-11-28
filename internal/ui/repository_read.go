@@ -93,6 +93,7 @@ func (a *Workspace) loadRepository(directory string, refresh bool) {
 		}
 		a.Model.Switch(a.installRepository(repo))
 		a.syncBackgroundRepository()
+		a.loadPendingLogText()
 		if refresh {
 			a.status = "Refreshed " + repo.Name
 		} else {
@@ -129,6 +130,9 @@ func (a *Workspace) installRepository(repo domain.Repository) int {
 		view.changelistFilter = oldView.changelistFilter
 		view.historyHideDetails, view.historyPreview = oldView.historyHideDetails, oldView.historyPreview
 		view.logQuery, view.logAuthor, view.logRef, view.logPath = oldView.logQuery, oldView.logAuthor, oldView.logRef, oldView.logPath
+		view.logText.filter, view.logText.recent, view.logText.selected = oldView.logText.filter, oldView.logText.recent, oldView.logText.selected
+		view.logText.appliedDraft = oldView.logText.appliedDraft
+		view.logText.pending = view.logText.filter.Text != ""
 		view.logHistoryPath, view.logDate = oldView.logHistoryPath, oldView.logDate
 		view.logNoMerges, view.logFirstParent, view.logTopo = oldView.logNoMerges, oldView.logFirstParent, oldView.logTopo
 		view.logExcludeRef, view.logView, view.logHideRoot = oldView.logExcludeRef, oldView.logView, oldView.logHideRoot

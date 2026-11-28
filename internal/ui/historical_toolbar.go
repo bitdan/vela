@@ -16,7 +16,7 @@ const (
 
 func (a *Workspace) historicalToolbar(c *ui.Context, p tokens, commit string, files []domain.File) {
 	r := a.repo()
-	file, _ := matchFile(files, a.Model.Active().Historical)
+	file, _ := matchFile(files, *a.mainLogHistorical())
 	target := commandTarget{source: commit, file: file}
 	ui.Row(c).Height(headerHeight).Padding(0, gap).Gap(2).AlignItems(ui.Center).Children(func() {
 		tool := func(icon, id commandID, label, tip string, target commandTarget) {

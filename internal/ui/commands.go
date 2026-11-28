@@ -118,7 +118,9 @@ var commands = map[commandID]string{
 	startBisect:          "Start Bisect…", bisectGood: "Mark Good", bisectBad: "Mark Bad", bisectSkip: "Skip Candidate", resetBisect: "End Bisect…", showBisectCandidate: "Show Candidate in Log",
 	dropStash: "Drop Stash…", removeWorktree: "Remove Worktree…", openWorktree: "Open Worktree",
 	selectBranch: "Inspect Branch", selectCommit: "Inspect Commit",
-	showSearch: "Search Everywhere", showSearchActions: "Search Actions", toggleBranches: "Toggle Branches", toggleDetails: "Toggle Commit Details",
+	focusLogText: "Focus Log Text Filter", goToLogRef: "Go To Hash/Branch/Tag",
+	focusBranchSearch: "Search Branches",
+	showSearch:        "Search Everywhere", showSearchActions: "Search Actions", toggleBranches: "Toggle Branches", toggleDetails: "Toggle Commit Details",
 	goToFile: "Go to File", showRecentFiles: "Recent Files", focusProject: "Project Navigation",
 	toggleMainMenu:      "Main menu",
 	expandBranchFolders: "Expand Branch Folders", collapseBranchFolders: "Collapse Branch Folders",
@@ -638,7 +640,7 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.repo().branchOutline().resetOpen(id == expandBranchFolders)
 	case showChangesToParents:
 		a.repo().hideChangesToParents = !a.repo().hideChangesToParents
-		a.Model.Active().Historical = ""
+		*a.mainLogHistorical() = ""
 		a.repo().fileIndex = -1
 	case clearLogFilters:
 		r := a.repo()
@@ -646,6 +648,7 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		r.logHideRoot = false
 		r.logQuery, r.logAuthor, r.logRef, r.logPath, r.logHistoryPath = "", "", "", "", ""
 		r.logDate = logDateRange{}
+		a.applyLogText(false)
 	case groupDirectory, groupRepository, groupModule:
 		a.repo().commitGroup = id
 	case showIgnored:
@@ -740,7 +743,9 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		}
 		a.queueClipboard(value, "")
 	case goParent, goChild:
-		a.run(clearLogFilters, commandTarget{})
+		if !a.searchingMainLog() {
+			a.run(clearLogFilters, commandTarget{})
+		}
 		r := a.repo()
 		a.run(selectCommit, target)
 		r.logScroll = true
@@ -751,6 +756,20 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.tasksOpen = false
 		a.repo().consoleOpen = id == toggleConsole
 		a.Layout.HideGit = false
+	case focusLogText, goToLogRef:
+		a.run(showLog, commandTarget{})
+		r := a.repo()
+		if id == focusLogText {
+			r.logSearchFocus = true
+		} else {
+			r.logText.goToOpen = !r.logText.goToOpen
+			r.logText.goToText, r.logText.goToError = "", ""
+			r.logPathsOpen, r.datePicker.open = false, false
+		}
+	case focusBranchSearch:
+		a.run(showLog, commandTarget{})
+		a.Layout.HideBranches = false
+		a.repo().branchSearchFocus = true
 	case showSettings:
 		a.openSettings()
 	case refreshLog:
@@ -815,13 +834,7 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.Model.Active().Branch = target.source
 		a.status = "Selected branch " + target.source
 	case selectCommit:
-		s, r := a.Model.Active(), a.repo()
-		if s.Commit != target.index {
-			stopRead(&a.repositoryFileRead)
-			s.Commit = target.index
-			s.Historical, r.fileIndex = "", -1
-			r.files.List = ui.ListState{}
-		}
+		a.selectMainLogCommit(target.index)
 	case toggleGit:
 		a.Layout.HideGit = !a.Layout.HideGit
 	case toggleCommit:

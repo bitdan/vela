@@ -72,9 +72,9 @@ func TestGlobalLogLoadRetryAndPreserveState(t *testing.T) {
 			if !tt.HasText("Loading commits…") {
 				t.Fatal("missing loading state")
 			}
-			a.repo().logQuery = "older"
+			a.repo().logAuthor = "Older author"
 			tt.Frame()
-			finish(domain.CommitLogPage{Commits: []domain.Commit{{Hash: strings.Repeat("b", 40), Subject: "older"}}}, nil)
+			finish(domain.CommitLogPage{Commits: []domain.Commit{{Hash: strings.Repeat("b", 40), Subject: "older", Author: "Older author"}}}, nil)
 			tt.Frame()
 			s := a.Model.Active()
 			if len(s.Repository.History) != 2 || s.Repository.LogHasMore || len(s.Repository.History[0].Parents) != 1 || len(a.repo().filteredLog) != 1 {

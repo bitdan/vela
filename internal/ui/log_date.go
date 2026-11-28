@@ -80,26 +80,25 @@ func formatLogTimestamp(timestamp, latest time.Time) string {
 	return timestamp.Format("2006/1/2 15:04")
 }
 
-func (a *Workspace) logDateButton(c *ui.Context, p tokens, label string, latest time.Time) ui.Element {
+func logDateTooltip(latest time.Time) string {
+	if latest.IsZero() {
+		return "No commit time is available"
+	}
+	return "Date"
+}
+
+func (a *Workspace) toggleLogDate(latest time.Time) {
 	r := a.repo()
 	s := &r.datePicker
-	button := ui.ButtonBase(c.Key("date-range")).Label("Date").Role(ui.RoleDisclosure).Expanded(s.open).
-		Height(controlHeight).Padding(0, gap).Gap(4).Radius(5).Row().AlignItems(ui.Center).
-		Children(func() {
-			ui.Text(c, label).SingleLine()
-			ui.Text(c, "⌄").TextColor(p.theme.TextMuted)
-		}).OnClick(func() {
-		s.open = !s.open
-		if s.open {
-			r.logPathsOpen = false
-			s.draft = r.logDate
-			if s.draft.preset == "" {
-				s.draft = logDatePreset(logDateAll, latest)
-			}
-			s.editingEnd = false
+	s.open = !s.open
+	if s.open {
+		r.logPathsOpen, r.logText.goToOpen = false, false
+		s.draft = r.logDate
+		if s.draft.preset == "" {
+			s.draft = logDatePreset(logDateAll, latest)
 		}
-	})
-	return button
+		s.editingEnd = false
+	}
 }
 
 func (a *Workspace) logDatePopover(c *ui.Context, p tokens, button ui.Element, latest time.Time) {

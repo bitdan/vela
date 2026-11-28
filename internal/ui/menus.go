@@ -492,7 +492,8 @@ func (a *Workspace) logMenu(m *ui.Menu, index int, entry domain.Commit) {
 	m.Separator()
 	a.menuGroup(m, t, newBranch, newTag)
 	m.Separator()
-	a.relativeMenu(m, goChild, a.repo().children[index])
+	_, _, children := a.mainLogHistory()
+	a.relativeMenu(m, goChild, children[index])
 	a.relativeMenu(m, goParent, entry.Parents)
 	m.Separator()
 	a.menu(m, browseRevision, t)
@@ -508,8 +509,9 @@ func (a *Workspace) relativeMenu(m *ui.Menu, id commandID, relatives []int) {
 		return
 	}
 	m.Submenu(commandLabel(id), func(sub *ui.Menu) {
+		history, _, _ := a.mainLogHistory()
 		for _, i := range relatives {
-			entry := a.Model.Active().Repository.History[i]
+			entry := history[i]
 			a.menuNamed(sub, id, commandTarget{index: i}, entry.Hash+" "+entry.Subject, "")
 		}
 	})
