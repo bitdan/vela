@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // CommitLogSnapshot fixes the reachable commit set and labels for every page.
 // Tips contain commit OIDs, never mutable ref names. Treat snapshots as immutable.
 type CommitLogSnapshot struct {
@@ -7,8 +9,25 @@ type CommitLogSnapshot struct {
 	Refs        map[string][]string
 	Boundary    string
 	Text        CommitLogTextFilter
+	Authors     []CommitLogUser
+	After       time.Time
+	Before      time.Time
+	Paths       []string
 	ExcludeTip  string
 	FirstParent bool
+}
+
+// CommitLogUser identifies an exact Git author name and email pair.
+type CommitLogUser struct {
+	Name, Email string
+}
+
+// CommitLogFilterData is queried from the complete frozen history, rather than
+// inferred from the commits that happen to be visible in the UI.
+type CommitLogFilterData struct {
+	CurrentUser CommitLogUser
+	Users       []CommitLogUser
+	Paths       []string
 }
 
 // CommitLogTextFilter is applied to the frozen walk before page offsets.

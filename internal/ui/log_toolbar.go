@@ -45,22 +45,19 @@ func logColumnsMenu(m *ui.Menu, v *logViewOptions) {
 
 func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 	r, repo := a.repo(), a.Model.Active().Repository
-	var dateAnchor, pathsAnchor, goToAnchor ui.Element
+	var branchAnchor, userAnchor, pathsAnchor, goToAnchor ui.Element
 	var latest time.Time
 	if len(repo.History) != 0 {
 		latest = repo.History[0].Timestamp
 	}
-	var openPathEditor bool
 	filters := []logFilterControl{
-		{"Branch", displayBranch(r.logRef), a.logBranchMenu, func() {
-			r.logRef, r.logExcludeRef = "", ""
-			if a.searchingMainLog() {
-				a.restartLogTextQuery()
-			}
-		}},
-		{"User", r.logAuthor, func(m *ui.Menu, _ ui.Element) { a.logUserMenu(m) }, func() { r.logAuthor = "" }},
-		{"Date", r.logDate.preset, nil, func() { r.logDate = logDateRange{} }},
-		{"Paths", r.logPath, func(m *ui.Menu, _ ui.Element) { a.logPathsMenu(m, &openPathEditor) }, func() { r.logPath = "" }},
+		{name: "Branch", value: logBranchValuesLabel(r.logBranches), menu: a.logBranchMenu, clear: func() { a.selectLogBranches(nil) }},
+		{name: "User", value: logUsersLabel(r.logUsers), menu: func(m *ui.Menu, button ui.Element) { a.logUserMenu(m, button) }, clear: func() { a.selectLogUsers(nil) }},
+		{name: "Date", value: r.logDate.preset, menu: func(m *ui.Menu, button ui.Element) { a.logDateMenu(m, button, latest) }, clear: func() {
+			r.logDate = logDateRange{}
+			a.applyMainLogFilterSelection()
+		}, disabled: latest.IsZero(), tooltip: logDateTooltip(latest)},
+		{name: "Paths", value: logPathsLabel(r.logPaths), menu: a.logPathsMenu, clear: func() { a.selectLogPaths(nil) }},
 	}
 	const rightWidth = 4*logActionSize + 3*logToolbarGap
 	searchWidth := min(float32(logSearchMinWidth), width-logActionSize-logToolbarGap)
@@ -104,14 +101,24 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 		}
 		for _, filter := range filters[:shown] {
 			button := filter.button(c, p)
-			if filter.menu == nil {
-				dateAnchor = button.Role(ui.RoleDisclosure).Expanded(r.datePicker.open).
-					Disabled(latest.IsZero()).Tooltip(logDateTooltip(latest)).
-					OnClick(func() { a.toggleLogDate(latest) })
-			} else if toolbarPopoverMenu(button, p, func(m *ui.Menu) { filter.menu(m, button) }) {
+			if filter.disabled {
+				button.Disabled(true)
+			}
+			if filter.tooltip != "" {
+				button.Tooltip(filter.tooltip)
+			}
+			if toolbarPopoverMenu(button, p, func(m *ui.Menu) {
+				filter.clearMenu(m, button)
+				filter.menu(m, button)
+			}) {
 				menuOpen = true
 			}
-			if filter.name == "Paths" {
+			switch filter.name {
+			case "Branch":
+				branchAnchor = button
+			case "User":
+				userAnchor = button
+			case "Paths":
 				pathsAnchor = button
 			}
 		}
@@ -123,11 +130,8 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 			button := logCompactIcon(c, p, "More Log Actions", logOverflowGlyph).Tooltip("More Log Actions")
 			if toolbarPopoverMenu(button, p, func(m *ui.Menu) {
 				for _, filter := range filters[shown:] {
-					if filter.menu == nil {
-						if m.Item("Date").Disabled(latest.IsZero()).Tooltip(logDateTooltip(latest)).Chosen() {
-							button.SetChanged().OnChange(func() { a.toggleLogDate(latest) })
-						}
-						filter.clearMenu(m, button)
+					if filter.disabled {
+						m.Item(filter.name).Disabled(true).Tooltip(filter.tooltip)
 						continue
 					}
 					m.Submenu(filter.name, func(sub *ui.Menu) {
@@ -148,8 +152,11 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 			}) {
 				menuOpen = true
 			}
-			if !dateAnchor.Valid() {
-				dateAnchor = button
+			if !branchAnchor.Valid() {
+				branchAnchor = button
+			}
+			if !userAnchor.Valid() {
+				userAnchor = button
 			}
 			if !pathsAnchor.Valid() {
 				pathsAnchor = button
@@ -177,15 +184,16 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 				OnClick(func() { a.run(goToLogRef, commandTarget{}) })
 		}
 		if menuOpen {
-			r.datePicker.open, r.logPathsOpen, r.logText.goToOpen = false, false, false
+			a.closeLogFilterPopups()
 		}
-		if openPathEditor {
-			r.datePicker.open, r.logText.goToOpen, r.logPathsOpen = false, false, true
+		selectorAnchor := branchAnchor
+		if r.logSelector != nil && r.logSelector.kind == logUserSelector {
+			selectorAnchor = userAnchor
 		}
-		a.logDatePopover(c, p, dateAnchor, latest)
-		ui.Popover(c, pathsAnchor, &r.logPathsOpen, func() {
-			ui.TextInput(c, &r.logPath).Width(logFilterPopupWidth).Placeholder("Filter by path").Label("Filter by path").AutoFocus()
-		})
+		a.logValueSelectorPopover(c, p, selectorAnchor)
+		a.logPathEditorPopover(c, p, pathsAnchor)
+		a.logPathChooserDialog(c, p)
+		a.logDateDialog(c, p, latest)
 		a.logGoToPopover(c, goToAnchor)
 	})
 }
@@ -194,6 +202,8 @@ type logFilterControl struct {
 	name, value string
 	menu        func(*ui.Menu, ui.Element)
 	clear       func()
+	disabled    bool
+	tooltip     string
 }
 
 func (f logFilterControl) title() string {
@@ -256,74 +266,6 @@ func (a *Workspace) logToolbarAction(c *ui.Context, id commandID, label string, 
 		OnClick(func() { a.run(id, target) })
 }
 
-func (a *Workspace) logBranchMenu(m *ui.Menu, button ui.Element) {
-	r, repo := a.repo(), a.Model.Active().Repository
-	previous := r.logRef
-	defer func() {
-		if r.logRef != previous {
-			r.logExcludeRef = ""
-			if a.searchingMainLog() {
-				button.SetChanged().OnChange(a.restartLogTextQuery)
-			}
-		} else if r.logRef == "" {
-			r.logExcludeRef = ""
-		}
-	}()
-	if m.Item("Select…").Chosen() {
-		r.logRef = ""
-	}
-	m.Separator()
-	m.Item("Favorites").Disabled(true)
-	logRadio(m, "HEAD", repo.CurrentBranch, &r.logRef)
-	for _, ref := range r.logRefs {
-		if ref == repo.CurrentBranch || ref == "origin/"+repo.CurrentBranch {
-			logRadio(m, ref, ref, &r.logRef)
-		}
-	}
-	m.Separator()
-	for _, group := range []string{"Local", "Remote", "Tags"} {
-		m.Submenu(group, func(sub *ui.Menu) {
-			for _, ref := range r.logRefs {
-				if repoBranchGroup(repo, ref) == group {
-					logRadio(sub, displayBranch(ref), ref, &r.logRef)
-				}
-			}
-		})
-	}
-}
-
-func (a *Workspace) logUserMenu(m *ui.Menu) {
-	r, repo := a.repo(), a.Model.Active().Repository
-	if m.Item("Select…").Chosen() {
-		r.logAuthor = ""
-	}
-	if repo.Root == "" {
-		logRadio(m, "me", "Lin", &r.logAuthor)
-		m.Separator()
-		m.Item("Recent").Disabled(true)
-	}
-	for _, author := range r.logAuthors {
-		logRadio(m, author, author, &r.logAuthor)
-	}
-}
-
-func (a *Workspace) logPathsMenu(m *ui.Menu, open *bool) {
-	r, repo := a.repo(), a.Model.Active().Repository
-	if m.Item("Select…").Chosen() {
-		*open = true
-	}
-	m.Submenu("Select in Tree…", func(sub *ui.Menu) {
-		for _, path := range r.logFilePaths {
-			logRadio(sub, path, path, &r.logPath)
-		}
-	})
-	m.Separator()
-	m.Item("Roots").Disabled(true)
-	if m.Item(repo.Name).Checked(!r.logHideRoot).Chosen() {
-		r.logHideRoot = !r.logHideRoot
-	}
-}
-
 func (a *Workspace) logSortMenu(m *ui.Menu, button ui.Element) {
 	r := a.repo()
 	m.Item("Sort").Disabled(true)
@@ -336,12 +278,15 @@ func (a *Workspace) logSortMenu(m *ui.Menu, button ui.Element) {
 	logRadioSort("Topologically", true)
 	m.Separator()
 	m.Item("Options").Disabled(true)
-	previous := r.logFirstParent
-	logCheck(m, "First Parent", &r.logFirstParent)
-	logCheck(m, "No Merges", &r.logNoMerges)
-	if r.logFirstParent != previous && a.searchingMainLog() {
-		button.SetChanged().OnChange(a.restartLogTextQuery)
+	if m.Item("First Parent").Checked(r.logFirstParent).Chosen() {
+		button.SetChanged().OnChange(func() {
+			r.logFirstParent = !r.logFirstParent
+			if a.Model.Active().Repository.Root != "" {
+				a.restartLogTextQuery()
+			}
+		})
 	}
+	logCheck(m, "No Merges", &r.logNoMerges)
 }
 
 func (a *Workspace) logViewMenu(m *ui.Menu) {
@@ -375,12 +320,6 @@ func (a *Workspace) logGoToPopover(c *ui.Context, anchor ui.Element) {
 		})
 	})
 }
-func logRadio(m *ui.Menu, label, value string, target *string) {
-	if m.Item(label).Radio(*target == value).Chosen() {
-		*target = value
-	}
-}
-
 func logCheck(m *ui.Menu, label string, target *bool) {
 	if m.Item(label).Checked(*target).Chosen() {
 		*target = !*target

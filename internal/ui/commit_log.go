@@ -132,6 +132,10 @@ func (a *Workspace) commitLogFooter(c *ui.Context, p tokens) {
 	r := a.repo()
 	history, _, _ := a.mainLogHistory()
 	searching := a.searchingMainLog()
+	queryKind := "filtered"
+	if r.logText.filter.Text != "" {
+		queryKind = "search"
+	}
 	ui.Column(c).FillWidth().Padding(0, gap).Gap(2).Children(func() {
 		if r.logError != "" {
 			ui.Text(c, r.logError).FillWidth().SingleLine().Ellipsis("…").Tooltip(r.logError).TextColor(p.theme.Danger)
@@ -139,15 +143,18 @@ func (a *Workspace) commitLogFooter(c *ui.Context, p tokens) {
 		ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Center).Children(func() {
 			label := fmt.Sprintf("%d commits loaded", len(history))
 			if searching {
-				label = fmt.Sprintf("%d search results loaded", len(history))
-			} else if a.mainLogHasMore() {
-				label += " · other filters use loaded commits"
+				label = fmt.Sprintf("%d %s results loaded", len(history), queryKind)
+			} else if a.mainLogHasMore() && (r.logHistoryPath != "" || r.logNoMerges) {
+				label += " · local filters use loaded commits"
 			}
 			ui.Text(c, label).Grow(1).SingleLine().Ellipsis("…").Tooltip(label).TextColor(p.theme.TextMuted)
 			if a.logRead != nil {
 				progress := "Loading commits…"
 				if searching {
-					progress = "Searching commits…"
+					progress = "Filtering commits…"
+					if queryKind == "search" {
+						progress = "Searching commits…"
+					}
 				}
 				ui.Text(c, progress).TextColor(p.theme.TextMuted)
 				a.button(c, cancelLogLoading, "Cancel")
@@ -156,7 +163,10 @@ func (a *Workspace) commitLogFooter(c *ui.Context, p tokens) {
 				if r.logError != "" {
 					label = "Retry"
 				} else if searching && r.logText.pending {
-					label = "Search"
+					label = "Apply Filter"
+					if queryKind == "search" {
+						label = "Search"
+					}
 				}
 				a.button(c, loadMoreCommits, label)
 			}

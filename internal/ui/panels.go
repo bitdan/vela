@@ -296,8 +296,9 @@ func (a *Workspace) branchList(c *ui.Context, p tokens) {
 
 func (a *Workspace) mainLogHasLocalFilters() bool {
 	s, r := a.Model.Active(), a.repo()
-	return !a.searchingMainLog() && (r.logText.filter.Text != "" || r.logRef != "" || r.logExcludeRef != "" || r.logFirstParent) ||
-		r.logAuthor != "" || r.logDate.preset != "" || strings.TrimSpace(r.logPath) != "" || r.logHistoryPath != "" ||
+	demoStructured := s.Repository.Root == "" && (len(r.logUsers) != 0 || r.logDate.preset != "" || len(r.logPaths) != 0)
+	return !a.searchingMainLog() && (r.logText.filter.Text != "" || len(r.logBranches) != 0 || r.logExcludeRef != "" || r.logFirstParent) ||
+		demoStructured || r.logHistoryPath != "" ||
 		r.logHideRoot || r.logNoMerges || s.Repository.Root != "" && !r.logTopo
 }
 
@@ -321,7 +322,6 @@ func (a *Workspace) commitLog(c *ui.Context, p tokens, width float32) {
 			a.button(c, retryHistory, "Retry history")
 			return
 		}
-		pathQuery := strings.ToLower(strings.TrimSpace(r.logPath))
 		if len(history) == 0 {
 			if !searching {
 				ui.Text(c, "No commits yet").Padding(inset).TextColor(p.theme.TextMuted)
@@ -340,19 +340,27 @@ func (a *Workspace) commitLog(c *ui.Context, p tokens, width float32) {
 				ui.Button(c, "Clear File History").OnClick(func() { r.logHistoryPath = "" })
 			})
 		}
-		key := fmt.Sprintf("%v:%q:%q:%q:%q:%q:%t:%t:%t:%t:%t:%v", r.logText.filter, r.logAuthor, r.logRef, pathQuery, r.logHistoryPath, r.logExcludeRef, r.logHideRoot, r.logFirstParent, r.logNoMerges, r.logTopo, r.logView.timestamps, r.logDate)
+		key := fmt.Sprintf("%v:%v:%v:%v:%v:%v:%t:%t:%t:%t:%t:%v", r.logText.filter, r.logUsers, r.logBranches, r.logPaths, r.logHistoryPath, r.logExcludeRef, r.logHideRoot, r.logFirstParent, r.logNoMerges, r.logTopo, r.logView.timestamps, r.logDate)
 		filteredView := a.mainLogHasLocalFilters()
 		if key != r.lastQuery {
 			r.filteredLog = nil
 			if filteredView {
 				var reachable, excluded, firstParents []bool
 				if !searching {
-					reachable = reachableCommits(history, r.logRef)
+					for _, ref := range r.logBranches {
+						matches := reachableCommits(history, ref)
+						if reachable == nil {
+							reachable = make([]bool, len(history))
+						}
+						for i, match := range matches {
+							reachable[i] = reachable[i] || match
+						}
+					}
 					excluded = reachableCommits(history, r.logExcludeRef)
 					if r.logFirstParent {
 						firstParents = r.logFirstParentRows
-						if r.logRef != "" {
-							firstParents = firstParentRows(history, r.logRef)
+						if len(r.logBranches) != 0 {
+							firstParents = firstParentRows(history, r.logBranches[0])
 						}
 					}
 				}
@@ -365,14 +373,14 @@ func (a *Workspace) commitLog(c *ui.Context, p tokens, width float32) {
 						continue
 					}
 					if matches(commit) &&
-						(r.logAuthor == "" || r.logAuthor == commit.Author) &&
-						r.logDate.includes(logTimestamp(commit, r.logView.timestamps), latest) &&
+						(len(r.logUsers) == 0 || slices.Contains(r.logUsers, domain.CommitLogUser{Name: commit.Author, Email: commit.AuthorEmail})) &&
+						(s.Repository.Root != "" || r.logDate.includes(logTimestamp(commit, r.logView.timestamps), latest)) &&
 						(reachable == nil || reachable[i]) && (excluded == nil || !excluded[i]) &&
 						(r.logHistoryPath == "" || slices.ContainsFunc(commit.Files, func(file domain.File) bool {
 							return file.Path == r.logHistoryPath || file.OldPath == r.logHistoryPath
 						})) &&
-						(pathQuery == "" || slices.ContainsFunc(commit.Files, func(file domain.File) bool {
-							return strings.Contains(strings.ToLower(file.Path), pathQuery)
+						(len(r.logPaths) == 0 || slices.ContainsFunc(commit.Files, func(file domain.File) bool {
+							return logPathSelected(r.logPaths, file.Path) || file.OldPath != "" && logPathSelected(r.logPaths, file.OldPath)
 						})) {
 						r.filteredLog = append(r.filteredLog, i)
 					}

@@ -100,6 +100,7 @@ func (a *Workspace) selectRepository(index int) {
 	a.closeProjectSearchDialog()
 	a.fileTypeDialog = nil
 	stopRead(&a.logRead)
+	a.cancelLogFilterDataRead()
 	a.stopSourceDecision()
 	a.stopPatchExports()
 	a.closeLineHistory()
@@ -116,6 +117,7 @@ func (a *Workspace) selectRepository(index int) {
 	a.Model.Switch(index)
 	a.syncBackgroundRepository()
 	a.loadPendingLogText()
+	a.ensureLogFilterData()
 	if root := a.Model.Active().Repository.Root; root != "" {
 		a.lastRealRoot = root
 	}

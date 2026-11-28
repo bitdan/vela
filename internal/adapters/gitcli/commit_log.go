@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"vela/internal/application"
 	"vela/internal/domain"
 )
 
@@ -36,6 +38,9 @@ func (g *Executor) ReadCommitLog(ctx context.Context, root string, snapshot doma
 	if strings.ContainsRune(snapshot.Text.Text, 0) {
 		return page, errors.New("commit log search contains a NUL character")
 	}
+	if err := application.ValidateCommitLogFilters(snapshot); err != nil {
+		return page, err
+	}
 	if err := ctx.Err(); err != nil {
 		return page, err
 	}
@@ -55,9 +60,31 @@ func (g *Executor) ReadCommitLog(ctx context.Context, root string, snapshot doma
 	input := logRevisionInput(snapshot)
 	args := []string{"log", "--stdin", "--topo-order", "--no-decorate", "--no-color", "-n", strconv.Itoa(limit + 1), "--skip=" + strconv.Itoa(offset), "--encoding=UTF-8",
 		"--format=tformat:%x00%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%b", "--name-status", "-z", "--root", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", "-M", "--no-notes", "--no-show-signature"}
+	if len(snapshot.Paths) != 0 {
+		args = append([]string{"--literal-pathspecs"}, args...)
+		args = append(args, "--full-history", "--simplify-merges")
+	}
 	if snapshot.FirstParent {
 		args = append(args, "--first-parent")
 	}
+	if !snapshot.After.IsZero() {
+		// Git's --after excludes a commit at the exact second. Log endpoints
+		// are minute-based and include their start.
+		args = append(args, "--after="+snapshot.After.Add(-time.Second).Format(time.RFC3339))
+	}
+	if !snapshot.Before.IsZero() {
+		// Git includes a commit at the exact --before second; Before is the
+		// exclusive end used by the Log range editor.
+		args = append(args, "--before="+snapshot.Before.Add(-time.Second).Format(time.RFC3339))
+	}
+	for _, author := range snapshot.Authors {
+		identity := author.Name + " <" + author.Email + ">"
+		args = append(args, "--author=^"+regexp.QuoteMeta(identity)+"$")
+	}
+	if len(snapshot.Authors) != 0 {
+		args = append(args, "--extended-regexp", "--no-use-mailmap")
+	}
+	selectedHash := ""
 	if filter := snapshot.Text; filter.Text != "" {
 		hash, err := g.findLogHash(ctx, root, snapshot)
 		if err != nil {
@@ -65,15 +92,20 @@ func (g *Executor) ReadCommitLog(ctx context.Context, root string, snapshot doma
 		}
 		switch {
 		case hash != "":
+			selectedHash = hash
 			input = hash + "\n"
 			args = append(args, "--no-walk=unsorted")
 		case filter.HashOnly:
 			return page, checkLogBoundary(common, snapshot.Boundary)
 		default:
-			args = append(args, "--grep="+filter.Text)
-			if filter.Regex {
+			text := filter.Text
+			if !filter.Regex && len(snapshot.Authors) != 0 {
+				text = regexp.QuoteMeta(text)
+			}
+			args = append(args, "--grep="+text)
+			if (filter.Regex || len(snapshot.Authors) != 0) && len(snapshot.Authors) == 0 {
 				args = append(args, "--extended-regexp")
-			} else {
+			} else if len(snapshot.Authors) == 0 {
 				args = append(args, "--fixed-strings")
 			}
 			if !filter.MatchCase {
@@ -81,7 +113,7 @@ func (g *Executor) ReadCommitLog(ctx context.Context, root string, snapshot doma
 			}
 		}
 	}
-	out, err := g.runInputWithEnvLimit(ctx, root, input, []string{"GIT_NO_REPLACE_OBJECTS=1"}, 16<<20, append(args, "--")...)
+	out, err := g.runInputWithEnvLimit(ctx, root, input, []string{"GIT_NO_REPLACE_OBJECTS=1"}, 16<<20, append(append(args, "--"), snapshot.Paths...)...)
 	if err != nil {
 		return page, err
 	}
@@ -92,6 +124,16 @@ func (g *Executor) ReadCommitLog(ctx context.Context, root string, snapshot doma
 	if err != nil {
 		return page, err
 	}
+	if selectedHash != "" && len(snapshot.Paths) != 0 {
+		// --no-walk shows the selected commit without applying path limiting.
+		// The returned name-status records are Git's own fixed-commit diff, so
+		// apply the literal path scopes before constructing the one-item page.
+		commits = slices.DeleteFunc(commits, func(commit domain.Commit) bool {
+			return !slices.ContainsFunc(commit.Files, func(file domain.File) bool {
+				return logPathMatches(snapshot.Paths, file.Path) || file.OldPath != "" && logPathMatches(snapshot.Paths, file.OldPath)
+			})
+		})
+	}
 	page.HasMore = len(commits) > limit
 	if page.HasMore {
 		commits = commits[:limit]
@@ -100,6 +142,12 @@ func (g *Executor) ReadCommitLog(ctx context.Context, root string, snapshot doma
 	}
 	page.Commits = commits
 	return page, nil
+}
+
+func logPathMatches(scopes []string, name string) bool {
+	return slices.ContainsFunc(scopes, func(scope string) bool {
+		return name == scope || strings.HasPrefix(name, scope+"/")
+	})
 }
 
 func logRevisionInput(snapshot domain.CommitLogSnapshot) string {

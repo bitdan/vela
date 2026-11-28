@@ -34,13 +34,11 @@ func TestMainLogToolbarOverflowKeepsFiltersAndCommands(t *testing.T) {
 	}
 	tt.CloseMenu()
 	click("More Log Actions")
-	if err := tt.ChooseMenuItem("Date"); err != nil {
+	if err := tt.ChooseMenuItem("Date", "Last 7 days"); err != nil {
 		t.Fatal(err)
 	}
-	click("Last 7 days")
-	click("Apply date filter")
 	if a.repo().logDate.preset != logDateWeek {
-		t.Fatal("overflow did not open the existing date editor")
+		t.Fatal("overflow did not apply the date preset")
 	}
 	click("More Log Actions")
 	if err := tt.ChooseMenuItem("Paths", "Select…"); err != nil {
@@ -186,7 +184,7 @@ func TestMainLogAlignmentScreenshots(t *testing.T) {
 			}
 			capture("active")
 			click("Clear Branch filter")
-			if a.repo().logRef != "" {
+			if len(a.repo().logBranches) != 0 {
 				t.Fatal("clear left a Branch constraint active")
 			}
 			click("Filter branches")
@@ -298,16 +296,16 @@ func TestLogFilterPopupsSwitchWithoutOverlap(t *testing.T) {
 		}
 	}
 	click("User")
-	if !slices.Contains(tt.Menu(), "Recent") {
+	if !slices.Contains(tt.Menu(), "Select…") || !slices.Contains(tt.Menu(), "me") {
 		t.Fatal("user menu did not open")
 	}
 	click("Date")
-	if !tt.HasText("Date range filter") || len(tt.Menu()) != 0 {
+	if !slices.Contains(tt.Menu(), "Select…") || !slices.Contains(tt.Menu(), "Last 7 days") {
 		t.Fatalf("Date and User did not switch cleanly: menu=%v", tt.Menu())
 	}
 	click("Last 7 days")
 	click("Paths")
-	if tt.HasText("Date range filter") || !slices.Contains(tt.Menu(), "Select in Tree…") {
+	if tt.HasText("Select Period") || !slices.Contains(tt.Menu(), "Select in Tree…") {
 		t.Fatalf("Paths and Date did not switch cleanly: menu=%v", tt.Menu())
 	}
 	if err := tt.ChooseMenuItem("Select…"); err != nil {
@@ -317,30 +315,29 @@ func TestLogFilterPopupsSwitchWithoutOverlap(t *testing.T) {
 		t.Fatal("path editor overlapped its menu")
 	}
 	click("Date")
-	if tt.HasText("Filter by path") || !tt.HasText("Date range filter") {
+	if tt.HasText("Filter by path") || !slices.Contains(tt.Menu(), "Last 24 hours") {
 		t.Fatal("Date overlapped the path editor")
 	}
-	if a.repo().datePicker.draft.preset != logDateAll || a.repo().logDate.preset != "" {
-		t.Fatal("switching filters did not discard the unapplied date range")
+	if a.repo().logDate.preset != logDateWeek {
+		t.Fatal("switching filters cleared the applied date range")
 	}
 	tt.Key(0, native.KeyEscape)
-	if tt.HasText("Date range filter") {
-		t.Fatal("Escape left the date panel open")
+	if len(tt.Menu()) != 0 {
+		t.Fatal("Escape left the date menu open")
 	}
 	click("Date")
 	click("User")
-	if tt.HasText("Date range filter") || !slices.Contains(tt.Menu(), "Recent") {
+	if tt.HasText("Select Period") || !slices.Contains(tt.Menu(), "me") {
 		t.Fatalf("User and Date did not switch cleanly: menu=%v", tt.Menu())
 	}
 	if date, ok := tt.Access("Date"); !ok || date.Expanded {
 		t.Fatal("Date button remained expanded after switching to User")
 	}
-	if err := tt.ChooseMenuItem("Lin"); err != nil {
+	if err := tt.ChooseMenuItem("me"); err != nil {
 		t.Fatal(err)
 	}
 	click("Date")
 	click("Last 7 days")
-	click("Apply date filter")
 	click("Paths")
 	if err := tt.ChooseMenuItem("Select…"); err != nil {
 		t.Fatal(err)
@@ -349,7 +346,7 @@ func TestLogFilterPopupsSwitchWithoutOverlap(t *testing.T) {
 	if tt.HasText("Filter by path") || !slices.Contains(tt.Menu(), "By Commit Date") {
 		t.Fatal("sorting menu overlapped the path editor")
 	}
-	if a.repo().logAuthor != "Lin" || a.repo().logDate.preset != logDateWeek {
+	if !slices.Equal(a.repo().logUsers, []domain.CommitLogUser{{Name: "Lin", Email: "lin@example.test"}}) || a.repo().logDate.preset != logDateWeek {
 		t.Fatal("switching popups cleared the applied filters")
 	}
 }
@@ -391,19 +388,22 @@ func TestLogToolbarOptions(t *testing.T) {
 	if err := tt.Click("Last 24 hours"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Apply date filter"); err != nil {
-		t.Fatal(err)
-	}
 	if a.repo().logDate.preset != "Last 24 hours" {
 		t.Fatal("date preset not selected")
 	}
 	if err := tt.Click("Paths"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Select in Tree…", "go.mod"); err != nil {
+	if err := tt.ChooseMenuItem("Select in Tree…"); err != nil {
 		t.Fatal(err)
 	}
-	if a.repo().logPath != "go.mod" || len(a.repo().filteredLog) == 0 || len(a.repo().filteredLog) >= 24 {
+	if err := tt.Click("Select path go.mod"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Apply path tree filter"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(a.repo().logPaths, []string{"go.mod"}) || len(a.repo().filteredLog) == 0 || len(a.repo().filteredLog) >= 24 {
 		t.Fatal("path and date filters did not combine")
 	}
 }
@@ -430,15 +430,17 @@ func TestLogDateRangeAndColumns(t *testing.T) {
 		t.Fatal("expected author on the left, followed by the graph, with date on the right")
 	}
 	click("Date")
+	click("Select…")
 	click("Last 7 days")
 	click("Cancel date filter")
 	if a.repo().logDate.preset != "" {
 		t.Fatal("cancel applied the draft")
 	}
 	click("Date")
+	click("Select…")
 	click("Last 7 days")
 	click("End date")
-	click("November 3, 2026")
+	click("November 2, 2026")
 	if apply, ok := tt.Access("Apply date filter"); !ok || !apply.Disabled {
 		t.Fatal("an inverted date range was accepted")
 	}
@@ -448,12 +450,14 @@ func TestLogDateRangeAndColumns(t *testing.T) {
 		t.Fatal("custom range did not exclude the latest commit")
 	}
 	click("Date")
+	click("Select…")
 	click("End follows latest commit")
 	click("Apply date filter")
 	if r := a.repo(); !r.logDate.followLatest || len(r.filteredLog) == 0 || r.filteredLog[0] != 0 {
 		t.Fatal("following the latest commit did not extend the end")
 	}
 	click("Date")
+	click("Select…")
 	click("All")
 	click("Apply date filter")
 	if a.repo().logDate.preset != "" {

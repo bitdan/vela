@@ -54,6 +54,7 @@ func (a *Workspace) loadRepository(directory string, refresh bool) {
 	a.closeProjectSearchDialog()
 	a.fileTypeDialog = nil
 	stopRead(&a.logRead)
+	a.cancelLogFilterDataRead()
 	a.stopSourceDecision()
 	a.stopPatchExports()
 	a.closeLineHistory()
@@ -94,6 +95,7 @@ func (a *Workspace) loadRepository(directory string, refresh bool) {
 		a.Model.Switch(a.installRepository(repo))
 		a.syncBackgroundRepository()
 		a.loadPendingLogText()
+		a.ensureLogFilterData()
 		if refresh {
 			a.status = "Refreshed " + repo.Name
 		} else {
@@ -106,6 +108,7 @@ func (a *Workspace) loadRepository(directory string, refresh bool) {
 func (a *Workspace) installRepository(repo domain.Repository) int {
 	if a.Model.Active().Repository.Root == repo.Root {
 		stopRead(&a.logRead)
+		stopRead(&a.repo().logFilterDataRead)
 	}
 	index := slices.IndexFunc(a.Model.Sessions, func(s application.Session) bool { return s.Repository.Root == repo.Root })
 	view := newRepoView(repo, a.Layout)
@@ -129,10 +132,11 @@ func (a *Workspace) installRepository(repo domain.Repository) int {
 		view.commitGroup, view.historyGroup = oldView.commitGroup, oldView.historyGroup
 		view.changelistFilter = oldView.changelistFilter
 		view.historyHideDetails, view.historyPreview = oldView.historyHideDetails, oldView.historyPreview
-		view.logQuery, view.logAuthor, view.logRef, view.logPath = oldView.logQuery, oldView.logAuthor, oldView.logRef, oldView.logPath
+		view.logQuery, view.logBranches, view.logUsers, view.logPaths = oldView.logQuery, oldView.logBranches, oldView.logUsers, oldView.logPaths
+		view.logFavorites, view.logRecentBranches, view.logRecentUsers, view.logRecentPaths = oldView.logFavorites, oldView.logRecentBranches, oldView.logRecentUsers, oldView.logRecentPaths
 		view.logText.filter, view.logText.recent, view.logText.selected = oldView.logText.filter, oldView.logText.recent, oldView.logText.selected
 		view.logText.appliedDraft = oldView.logText.appliedDraft
-		view.logText.pending = view.logText.filter.Text != ""
+		view.logText.pending = mainLogQueryActive(repo.Root, &view)
 		view.logHistoryPath, view.logDate = oldView.logHistoryPath, oldView.logDate
 		view.logNoMerges, view.logFirstParent, view.logTopo = oldView.logNoMerges, oldView.logFirstParent, oldView.logTopo
 		view.logExcludeRef, view.logView, view.logHideRoot = oldView.logExcludeRef, oldView.logView, oldView.logHideRoot

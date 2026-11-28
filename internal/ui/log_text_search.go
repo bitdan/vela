@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"vela/internal/domain"
@@ -138,7 +139,12 @@ func (a *Workspace) observeLogTextFocus(element ui.Element, focused bool) {
 }
 
 func (a *Workspace) searchingMainLog() bool {
-	return a.Model.Active().Repository.Root != "" && a.repo().logText.filter.Text != ""
+	return mainLogQueryActive(a.Model.Active().Repository.Root, a.repo())
+}
+
+func mainLogQueryActive(root string, r *repoView) bool {
+	return root != "" && (r.logText.filter.Text != "" || len(r.logBranches) != 0 || len(r.logUsers) != 0 ||
+		r.logDate.preset != "" || len(r.logPaths) != 0 || r.logExcludeRef != "" || r.logFirstParent)
 }
 
 func (a *Workspace) loadPendingLogText() {
@@ -263,18 +269,32 @@ func (a *Workspace) mainLogSnapshot(repo domain.Repository) domain.CommitLogSnap
 	r := a.repo()
 	snapshot := repo.LogSnapshot
 	snapshot.Text = r.logText.filter
-	ref := r.logRef
-	if ref == "" && r.logFirstParent {
-		ref = repo.CurrentBranch
+	snapshot.Authors = slices.Clone(r.logUsers)
+	snapshot.Paths = slices.Clone(r.logPaths)
+	if r.logDate.preset != "" {
+		latest := time.Time{}
+		if len(repo.History) != 0 {
+			latest = repo.History[0].Timestamp
+		}
+		snapshot.After = r.logDate.start
+		snapshot.Before = r.logDate.endTime(latest).Add(time.Minute)
 	}
-	if ref != "" {
+	refs := r.logBranches
+	if len(refs) == 0 && r.logFirstParent {
+		refs = []string{repo.CurrentBranch}
+	}
+	if len(refs) != 0 {
 		snapshot.Tips = nil
-		if tip := logSnapshotRef(repo.LogSnapshot, ref); tip != "" {
-			snapshot.Tips = []string{tip}
-		} else if fixedObjectID(ref) {
-			// History Up to Here may refer to an older commit inside the
-			// active snapshot, rather than a named tip.
-			snapshot.Tips = []string{ref}
+		for _, ref := range refs {
+			tip := logSnapshotRef(repo.LogSnapshot, ref)
+			if tip == "" && fixedObjectID(ref) {
+				// History Up to Here may refer to an older commit inside the
+				// active snapshot, rather than a named tip.
+				tip = ref
+			}
+			if tip != "" && !slices.Contains(snapshot.Tips, tip) {
+				snapshot.Tips = append(snapshot.Tips, tip)
+			}
 		}
 	}
 	if r.logExcludeRef != "" {

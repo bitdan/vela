@@ -67,11 +67,24 @@ type repoView struct {
 	graphRows                                         []graphRow
 	graphWidth                                        float32
 	logScroll                                         bool
-	logAuthor, logRef, logPath                        string
+	logBranches                                       []string
+	logUsers                                          []domain.CommitLogUser
+	logPaths                                          []string
 	logHistoryPath                                    string
 	logDate                                           logDateRange
 	datePicker                                        logDatePicker
-	logPathsOpen, logSearchFocus, logHideRoot         bool
+	logSearchFocus, logHideRoot                       bool
+	logSelector                                       *logValueSelector
+	logPathEditor                                     *logPathEditorState
+	logPathChooser                                    *logPathChooserState
+	logFavorites                                      map[string]bool
+	logRecentBranches                                 [][]string
+	logRecentUsers                                    [][]domain.CommitLogUser
+	logRecentPaths                                    [][]string
+	logFilterData                                     domain.CommitLogFilterData
+	logFilterDataLoaded                               bool
+	logFilterDataMessage                              string
+	logFilterDataRead                                 *readRequest
 	logTopo, logFirstParent, logNoMerges              bool
 	logView                                           logViewOptions
 	logFilePaths                                      []string
@@ -187,6 +200,7 @@ type Workspace struct {
 	PickRepositoryDirectory         func(func(string, error))
 	ReadRepository                  func(context.Context, string, func(domain.Repository, error))
 	ReadRepositoryLog               func(context.Context, string, domain.CommitLogSnapshot, int, int, func(domain.CommitLogPage, error))
+	ReadRepositoryLogFilters        func(context.Context, string, domain.CommitLogSnapshot, func(domain.CommitLogFilterData, error))
 	ReadRepositoryFile              func(context.Context, string, string, domain.File, func(domain.File, error))
 	ReadRepositoryBlame             func(context.Context, string, string, string, func(domain.BlameDocument, error))
 	ReadRepositoryPatch             func(context.Context, domain.Repository, string, string, func(domain.PatchDocument, error))

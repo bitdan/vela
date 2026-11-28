@@ -181,6 +181,21 @@ func connectReadTasks(a *ui.Workspace, invalidate func()) {
 			done(v0, v1)
 		})
 	}
+	originalReadRepositoryLogFilters := a.ReadRepositoryLogFilters
+	a.ReadRepositoryLogFilters = func(ctx context.Context, root string, snapshot domain.CommitLogSnapshot, done func(domain.CommitLogFilterData, error)) {
+		ctx, finish, err := trackTask(a, invalidate, ctx, root, "Read Repository Log Filters", taskKey("ReadRepositoryLogFilters", snapshot), 2*time.Minute, nil)
+		if err != nil {
+			done(*new(domain.CommitLogFilterData), err)
+			return
+		}
+		originalReadRepositoryLogFilters(ctx, root, snapshot, func(v0 domain.CommitLogFilterData, v1 error) {
+			if v1 == nil {
+				v1 = ctx.Err()
+			}
+			finish(errors.Join(v1), "")
+			done(v0, v1)
+		})
+	}
 	originalReadRepositoryFile := a.ReadRepositoryFile
 	a.ReadRepositoryFile = func(ctx context.Context, root, source string, file domain.File, done func(domain.File, error)) {
 		ctx, finish, err := trackTask(a, invalidate, ctx, root, "Read File · "+file.Path, taskKey("ReadRepositoryFile", source, file.Path, file.OldPath, file.Status), 2*time.Minute, nil)

@@ -16,6 +16,9 @@ const (
 	logFilterValueWidth, logSearchContentInset               = 70, 1
 	logToolbarIconSize, logToolbarRadius, logDividerHeight   = 15, 5, 16
 	logSearchNarrowWidth, logSearchPadding                   = 96, 4
+	logFilterSelectorWidth, logFilterChoiceListHeight        = 300, 176
+	logFilterEditorHeight                                    = 90
+	logPathChooserWidth, logPathChooserHeight                = 420, 320
 	logAuthorWidth, logDateWidth, logHashWidth, logRefWidth  = 84, 112, 64, 110
 	comparisonDirectionHeight, comparisonGraphWidth          = 20, 36
 	comparisonPaneSplit                                      = 70

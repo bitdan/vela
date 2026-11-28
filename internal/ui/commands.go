@@ -646,9 +646,14 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		r := a.repo()
 		r.logExcludeRef = ""
 		r.logHideRoot = false
-		r.logQuery, r.logAuthor, r.logRef, r.logPath, r.logHistoryPath = "", "", "", "", ""
+		r.logQuery, r.logHistoryPath = "", ""
+		r.logBranches, r.logUsers, r.logPaths = nil, nil, nil
 		r.logDate = logDateRange{}
+		textChanged := r.logText.filter.Text != ""
 		a.applyLogText(false)
+		if !textChanged {
+			a.restartLogTextQuery()
+		}
 	case groupDirectory, groupRepository, groupModule:
 		a.repo().commitGroup = id
 	case showIgnored:
@@ -724,14 +729,17 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.run(clearLogFilters, commandTarget{})
 		r := a.repo()
 		if id != fileHistory {
-			r.logRef = target.source
+			r.logBranches = []string{target.source}
 		}
 		if id == missingBranchCommits {
 			r.logExcludeRef = a.Model.Active().Repository.CurrentBranch
 		} else if a.Model.Active().Repository.Root != "" {
 			r.logHistoryPath = target.file.Path
 		} else {
-			r.logPath = target.file.Path
+			r.logPaths = []string{target.file.Path}
+		}
+		if a.Model.Active().Repository.Root != "" {
+			a.restartLogTextQuery()
 		}
 		a.run(showLog, commandTarget{})
 	case openRevision:
@@ -762,9 +770,10 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		if id == focusLogText {
 			r.logSearchFocus = true
 		} else {
-			r.logText.goToOpen = !r.logText.goToOpen
+			open := !r.logText.goToOpen
 			r.logText.goToText, r.logText.goToError = "", ""
-			r.logPathsOpen, r.datePicker.open = false, false
+			a.closeLogFilterPopups()
+			r.logText.goToOpen = open
 		}
 	case focusBranchSearch:
 		a.run(showLog, commandTarget{})

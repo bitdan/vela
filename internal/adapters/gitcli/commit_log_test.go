@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"vela/internal/domain"
 )
@@ -293,5 +295,105 @@ func TestCommitLogSearchKeepsFrozenBranchScope(t *testing.T) {
 	}
 	if f.git("rev-parse", "HEAD") != head || f.git("write-tree") != index || f.git("status", "--porcelain=v1") != status {
 		t.Fatal("search changed HEAD, Index or worktree")
+	}
+}
+
+func TestCommitLogStructuredFiltersAndCandidates(t *testing.T) {
+	t.Parallel()
+	f := newWorkflow(t)
+	if err := os.MkdirAll(filepath.Join(f.root, "dir"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	commitAt := func(name, email, timestamp, message string) string {
+		t.Helper()
+		cmd := exec.Command("git", "-c", "user.name="+name, "-c", "user.email="+email, "commit", "-m", message)
+		cmd.Dir = f.root
+		cmd.Env = append(repositoryEnvironment(), "GIT_AUTHOR_DATE="+timestamp, "GIT_COMMITTER_DATE="+timestamp)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("commit fixture: %s %v", out, err)
+		}
+		return f.git("rev-parse", "HEAD")
+	}
+	f.write("dir/literal[1] 空格.txt", "alice\n")
+	f.git("add", "--", "dir/literal[1] 空格.txt")
+	aliceTime := "2040-01-02T00:00:00Z"
+	alice := commitAt("Alice [One]", "alice+one@example.test", aliceTime, "literal [needle]")
+	f.write("dir/other.txt", "bob\n")
+	f.git("add", "--", "dir/other.txt")
+	bobTime := "2040-01-03T00:00:00Z"
+	bob := commitAt("Bob", "bob@example.test", bobTime, "other")
+	f.write("root.txt", "alice two\n")
+	f.git("add", "--", "root.txt")
+	commitAt("Alice [One]", "alice+one@example.test", "2040-01-04T00:00:00Z", "outside path")
+	r := f.read()
+	head, index, status := r.Head, f.git("write-tree"), f.git("status", "--porcelain=v1")
+	aliceUser := domain.CommitLogUser{Name: "Alice [One]", Email: "alice+one@example.test"}
+	bobUser := domain.CommitLogUser{Name: "Bob", Email: "bob@example.test"}
+
+	snapshot := r.LogSnapshot
+	snapshot.Paths = []string{"dir"}
+	page, err := f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 2 || page.Commits[0].Hash != bob || page.Commits[1].Hash != alice {
+		t.Fatalf("path-only filter: %+v %v", page, err)
+	}
+	snapshot.Paths = []string{"dir/literal[1] 空格.txt"}
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 1 || page.Commits[0].Hash != alice {
+		t.Fatalf("literal path-only filter: %+v %v", page, err)
+	}
+	snapshot.Paths = nil
+	snapshot.Authors = []domain.CommitLogUser{aliceUser, bobUser}
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 3 {
+		t.Fatalf("multiple exact authors: %+v %v", page, err)
+	}
+	snapshot.Paths = []string{"dir/literal[1] 空格.txt"}
+	snapshot.Text = domain.CommitLogTextFilter{Text: "literal [needle]"}
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 1 || page.Commits[0].Hash != alice {
+		t.Fatalf("combined literal author/text/path filter: %+v %v", page, err)
+	}
+	snapshot.Text = domain.CommitLogTextFilter{}
+	snapshot.Paths = []string{"dir"}
+	after, _ := time.Parse(time.RFC3339, aliceTime)
+	before, _ := time.Parse(time.RFC3339, bobTime)
+	snapshot.After, snapshot.Before = after, before
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 1 || page.Commits[0].Hash != alice {
+		t.Fatalf("inclusive start and exclusive end: %+v %v", page, err)
+	}
+	snapshot.Before = before.Add(time.Second)
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 2 || page.Commits[0].Hash != bob || page.Commits[1].Hash != alice {
+		t.Fatalf("date/path/authors did not combine before paging: %+v %v", page, err)
+	}
+	snapshot.Text = domain.CommitLogTextFilter{Text: alice[:12], HashOnly: true}
+	snapshot.Paths = []string{"root.txt"}
+	page, err = f.g.ReadCommitLog(context.Background(), r.Root, snapshot, 0, 500)
+	if err != nil || len(page.Commits) != 0 {
+		t.Fatalf("hash fast path bypassed structured filters: %+v %v", page, err)
+	}
+
+	data, err := f.g.ReadCommitLogFilters(context.Background(), r.Root, r.LogSnapshot)
+	if err != nil || data.CurrentUser != (domain.CommitLogUser{Name: "Vela Test", Email: "vela@example.test"}) ||
+		!slices.Contains(data.Users, aliceUser) || !slices.Contains(data.Users, bobUser) ||
+		!slices.Contains(data.Paths, "dir/literal[1] 空格.txt") || !slices.Contains(data.Paths, "root.txt") {
+		t.Fatalf("repository candidates: %+v %v", data, err)
+	}
+	invalid := r.LogSnapshot
+	invalid.Paths = []string{"../outside"}
+	if _, err := f.g.ReadCommitLog(context.Background(), r.Root, invalid, 0, 1); err == nil {
+		t.Fatal("adapter accepted an unsafe path")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := f.g.ReadCommitLogFilters(ctx, r.Root, r.LogSnapshot); !errors.Is(err, context.Canceled) {
+		t.Fatalf("candidate cancellation = %v", err)
+	}
+	if f.git("rev-parse", "HEAD") != head || f.git("write-tree") != index || f.git("status", "--porcelain=v1") != status {
+		t.Fatal("structured filters changed HEAD, Index or worktree")
+	}
+	if data, err := os.ReadFile(filepath.Join(r.Root, "dir", "literal[1] 空格.txt")); err != nil || string(data) != "alice\n" {
+		t.Fatalf("structured filters changed worktree bytes: %q %v", data, err)
 	}
 }
