@@ -55,13 +55,16 @@ func TestComparisonMultiSelectionNativeAndLateDetails(t *testing.T) {
 		source := (domain.RevisionComparison{Left: older, Right: left}).Source()
 		queries[2].done([]domain.ComparisonChangeGroup{{Title: "Net changes", Source: source, Files: []domain.File{{Path: "result.go", Status: "M"}}}}, nil)
 		tt.Frame()
-		if err := tt.Click("Comparison file topic result.go"); err != nil {
+		if err := tt.RightClick("Comparison file topic result.go"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tt.Click("Open Branch Comparison Diff topic"); err != nil {
+		if err := tt.ChooseMenuItem("Browse Commit"); err == nil || !strings.Contains(err.Error(), "disabled") {
+			t.Fatalf("Browse Commit must be disabled with multiple commits selected: %v", err)
+		}
+		if err := tt.ChooseMenuItem("Show Diff"); err != nil {
 			t.Fatal(err)
 		}
-		if a.activeDocument().diff == nil || a.activeDocument().diff.New.String() != "after" {
+		if doc := a.activeDocument(); doc == nil || doc.diff == nil || doc.diff.New.String() != "after" {
 			t.Fatal("group file did not open correct diff")
 		}
 		if err := tt.Click(comparisonTabTitle(s)); err != nil {
@@ -94,13 +97,40 @@ func TestComparisonFilterInvalidRegexRetainsResults(t *testing.T) {
 	a.run(compareCurrentBranch, commandTarget{source: "topic"})
 	s := a.repo().tabs[a.repo().active].comparison
 	tt := native.NewTester(a.View, 1440, 900)
+	if err := tt.Click("Comparison search options topic"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.Focused("Comparison hash filter topic") {
+		t.Fatal("search options did not focus the hash draft")
+	}
+	tt.Type("xyz")
+	if err := tt.Click("Apply Comparison Filters topic"); err != nil {
+		t.Fatal(err)
+	}
+	if s.sides[0].filterMessage == "" || len(s.sides[0].commits) != 1 || s.filters[0].Hash != "" {
+		t.Fatal("invalid hash replaced applied results")
+	}
+	if err := tt.Click("Clear Comparison Filters topic"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Comparison search options topic"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Comparison regex topic"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Key(0, native.KeyEscape)
 	if err := tt.Click("Comparison message filter topic"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Type("[")
+	tt.Key(0, native.KeyEnter)
+	if s.sides[0].filterMessage == "" || len(s.sides[0].commits) != 1 || s.filters[0].Regex {
+		t.Fatal("invalid regex replaced applied results")
+	}
+	if err := tt.Click("Comparison search options topic"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Apply Comparison Filters topic"); err != nil {
 		t.Fatal(err)
 	}

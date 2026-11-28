@@ -11,6 +11,11 @@ const (
 	graphWidth, graphStart, graphStep, graphStroke, graphDot = 46, 8, 13, 1.3, 3.2
 	smallText, normalText                                    = 12, 13
 	emptyEditorText                                          = 16
+	logToolbarHeight, logActionSize, logToolbarGap           = 26, 22, 3
+	logSearchMinWidth, logFilterPopupWidth                   = 150, 250
+	logAuthorWidth, logDateWidth, logHashWidth, logRefWidth  = 84, 112, 64, 110
+	comparisonDirectionHeight, comparisonGraphWidth          = 20, 36
+	comparisonPaneSplit                                      = 70
 )
 
 type tokens struct {

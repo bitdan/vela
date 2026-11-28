@@ -49,7 +49,7 @@ func stopComparisonReads(s *branchComparisonDialog) {
 		}
 		if side.request != nil {
 			stopRead(&side.request)
-			side.message = "Query cancelled. Load More to retry."
+			side.message = "Commit query cancelled."
 		}
 		if side.details != nil {
 			stopRead(&side.details)

@@ -19,23 +19,40 @@ const (
 	logSearchIcon commandID = "history.search"
 )
 
+func logToolbarRow(c *ui.Context) ui.Element {
+	return ui.Row(c).FillWidth().Height(logToolbarHeight).Gap(logToolbarGap).AlignItems(ui.Center)
+}
+
+func logTextFilter(c *ui.Context, value *string, label string) ui.Element {
+	return ui.TextInput(c, value).Label(label).Placeholder("Text or hash")
+}
+
+func logFilterLabel(title, value string) string {
+	if value == "" {
+		return title
+	}
+	return title + " •"
+}
+
+func logColumnsMenu(m *ui.Menu, v *logViewOptions) {
+	m.Submenu("Columns", func(sub *ui.Menu) {
+		logCheckInverted(sub, "Author", &v.hideAuthor)
+		logCheckInverted(sub, "Date", &v.hideDate)
+		logCheck(sub, "Hash", &v.showHash)
+	})
+}
+
 func (a *Workspace) logFilters(c *ui.Context, p tokens) {
 	r, repo := a.repo(), a.Model.Active().Repository
-	ui.Row(c).FillWidth().Height(headerHeight).Gap(3).Padding(0, gap).AlignItems(ui.Center).Children(func() {
-		search := ui.TextInput(c, &r.logQuery).Label("Filter commits").Placeholder("Text or hash").Grow(1)
+	logToolbarRow(c).Height(headerHeight).Padding(0, gap).Children(func() {
+		search := logTextFilter(c, &r.logQuery, "Filter commits").Grow(1)
 		if r.logSearchFocus {
 			search.Focus()
 			r.logSearchFocus = false
 		}
-		filterLabel := func(title, value string) string {
-			if value == "" {
-				return title
-			}
-			return title + " •"
-		}
 		menuOpen := false
 		filterMenu := func(label, value string, build func(*ui.Menu)) ui.Element {
-			button, open := flatToolMenuState(c, p, label, filterLabel(label, value), nil, build)
+			button, open := flatToolMenuState(c, p, label, logFilterLabel(label, value), nil, build)
 			menuOpen = menuOpen || open
 			return button
 		}
@@ -85,7 +102,7 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens) {
 		var latest time.Time
 		if len(repo.History) != 0 {
 			latest = repo.History[0].Timestamp
-			dateButton = a.logDateButton(c, p, filterLabel("Date", r.logDate.preset), latest)
+			dateButton = a.logDateButton(c, p, logFilterLabel("Date", r.logDate.preset), latest)
 		}
 		openPathEditor := false
 		anchor := filterMenu("Paths", r.logPath, func(m *ui.Menu) {
@@ -139,11 +156,7 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens) {
 			m.Item("Long Edges").Disabled(true).Tooltip("Available with the full history graph")
 			logCheck(m, "Commit Timestamp", &v.timestamps)
 			logCheck(m, "References on the Left", &v.refsLeft)
-			m.Submenu("Columns", func(sub *ui.Menu) {
-				logCheckInverted(sub, "Author", &v.hideAuthor)
-				logCheckInverted(sub, "Date", &v.hideDate)
-				logCheck(sub, "Hash", &v.showHash)
-			})
+			logColumnsMenu(m, v)
 			m.Separator()
 			m.Item("Highlight").Disabled(true)
 			logCheckInverted(m, "My Commits", &v.noMyHighlight)

@@ -74,6 +74,7 @@ type commandTarget struct {
 	tabID             string
 	preview           bool
 	source            string
+	comparisonSource  string
 	file              domain.File
 	editorState       *editor.State
 }

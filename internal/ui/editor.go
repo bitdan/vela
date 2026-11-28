@@ -259,7 +259,11 @@ func (a *Workspace) editor(c *ui.Context, p tokens) {
 							toolUnderline(tabRow, p)
 						}
 						tabRow.Children(func() {
-							ui.ButtonBase(c).Height(controlHeight).Padding(0, gap).Center().Label(entry.title).Tooltip(entry.id).
+							tabTip := entry.id
+							if entry.comparison != nil {
+								tabTip = entry.comparison.root
+							}
+							ui.ButtonBase(c).Height(controlHeight).Padding(0, gap).Center().Label(entry.title).Tooltip(tabTip).
 								ContextMenu(func(m *ui.Menu) { a.tabMenu(m, entry, false) }).
 								Children(func() { ui.Text(c, label).SingleLine() }).
 								OnClick(func() { a.cancelSessionNavigation(); r.preview = nil; r.active = i })

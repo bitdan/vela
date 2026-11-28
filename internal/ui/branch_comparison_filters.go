@@ -6,6 +6,16 @@ import (
 	"vela/internal/domain"
 )
 
+const logSearchOptionsIcon commandID = "history.search-options"
+
+const (
+	comparisonSearchOptions = iota
+	comparisonUserFilter
+	comparisonDateFilter
+	comparisonPathsFilter
+	comparisonFilterCount
+)
+
 func (a *Workspace) applyComparisonSideFilter(s *branchComparisonDialog, side *comparisonSide, index int, clear bool) {
 	filter := side.draft
 	if clear {
@@ -18,6 +28,7 @@ func (a *Workspace) applyComparisonSideFilter(s *branchComparisonDialog, side *c
 	stopRead(&side.request)
 	stopRead(&side.details)
 	s.filters[index], side.comparison.Filter, side.draft = filter, filter, filter
+	side.filterPopovers = [comparisonFilterCount]bool{}
 	side.filterMessage, side.message, side.detailMessage, side.revision = "", "", "", ""
 	side.commits, side.graph, side.files = nil, nil, nil
 	side.chosen.Clear()
@@ -31,31 +42,67 @@ func (a *Workspace) applyComparisonSideFilter(s *branchComparisonDialog, side *c
 }
 
 func (a *Workspace) comparisonFilterControls(c *ui.Context, p tokens, side *comparisonSide, target commandTarget, label string) {
-	ui.Column(c).FillWidth().Padding(gap).Gap(2).Children(func() {
-		ui.Row(c).FillWidth().Gap(gap).Children(func() {
-			ui.TextInput(c, &side.draft.Message).Label("Comparison message filter " + label).Placeholder("Commit message").Grow(1).Tooltip("Searches the complete fixed range; literal text or Go regular expression")
-			ui.TextInput(c, &side.draft.Author).Label("Comparison author filter " + label).Placeholder("Author or email").Grow(1)
-		})
-		ui.Row(c).FillWidth().Gap(gap).Children(func() {
-			ui.TextInput(c, &side.draft.Hash).Label("Comparison hash filter " + label).Placeholder("Hash (4+ hex)").Grow(1)
-			ui.Checkbox(c, &side.draft.Regex, "Regex").Label("Comparison regex " + label)
-			ui.Checkbox(c, &side.draft.CaseSensitive, "Match case").Label("Comparison match case " + label)
-		})
-		ui.Row(c).FillWidth().Gap(gap).Children(func() {
-			ui.TextInput(c, &side.draft.Since).Label("Comparison start date " + label).Placeholder("From YYYY-MM-DD").Width(125).Tooltip("Inclusive committer date, UTC")
-			ui.TextInput(c, &side.draft.Until).Label("Comparison end date " + label).Placeholder("To YYYY-MM-DD").Width(125).Tooltip("Inclusive committer date, UTC")
-			ui.TextInput(c, &side.draft.Path).Label("Comparison path filter " + label).Placeholder("File or folder").Grow(1).Tooltip("Literal repository-relative file or directory; wildcards are not expanded")
-			for _, button := range []struct {
-				id    commandID
-				label string
-			}{{applyComparisonFilters, "Apply"}, {clearComparisonFilters, "Clear"}} {
-				ui.Button(c, button.label).Label(commandLabel(button.id) + " " + label).Disabled(a.branchComparisonDisabled(button.id, target) != "").OnClick(func() { a.run(button.id, target) })
-			}
-		})
-		if side.filterMessage != "" {
-			ui.Text(c, side.filterMessage).FillWidth().TextColor(p.theme.Danger)
-		} else if side.draft != side.comparison.Filter {
-			ui.Text(c, "Filters changed · Apply to update results").FillWidth().TextColor(p.theme.TextMuted)
-		}
+	apply := func() { a.run(applyComparisonFilters, target) }
+	logTextFilter(c, &side.draft.Message, "Comparison message filter "+label).
+		Width(logSearchMinWidth).Height(logToolbarHeight).
+		Tooltip("Commit message · Enter to apply · Open Search Options to enter a hash").OnSubmit(apply)
+	input := func(field, placeholder string, value *string) ui.Element {
+		return ui.TextInput(c, value).Label("Comparison " + field + " " + label).
+			Placeholder(placeholder).FillWidth().OnSubmit(apply)
+	}
+	options := logToolbarIcon(c, logSearchOptionsIcon, "Comparison search options "+label).Tooltip("Search Options")
+	a.comparisonFilterPopover(c, p, side, target, label, comparisonSearchOptions, options, func() ui.Element {
+		first := input("hash filter", "Hash (4–64 hex digits)", &side.draft.Hash)
+		ui.Checkbox(c, &side.draft.Regex, "Regex").Label("Comparison regex " + label)
+		ui.Checkbox(c, &side.draft.CaseSensitive, "Match case").Label("Comparison match case " + label)
+		return first
 	})
+	filter := side.comparison.Filter
+	filterButton := func(name, value string) ui.Element {
+		return flatToolButton(c, p, name+" "+label, logFilterLabel(name, value), nil).Height(logActionSize)
+	}
+	a.comparisonFilterPopover(c, p, side, target, label, comparisonUserFilter, filterButton("User", filter.Author), func() ui.Element {
+		return input("author filter", "Author or email", &side.draft.Author)
+	})
+	a.comparisonFilterPopover(c, p, side, target, label, comparisonDateFilter, filterButton("Date", filter.Since+filter.Until), func() ui.Element {
+		first := input("start date", "From YYYY-MM-DD", &side.draft.Since).Tooltip("Inclusive committer date, UTC")
+		input("end date", "To YYYY-MM-DD", &side.draft.Until).Tooltip("Inclusive committer date, UTC")
+		return first
+	})
+	a.comparisonFilterPopover(c, p, side, target, label, comparisonPathsFilter, filterButton("Paths", filter.Path), func() ui.Element {
+		return input("path filter", "File or folder", &side.draft.Path).
+			Tooltip("Literal repository-relative file or directory")
+	})
+}
+
+func (a *Workspace) comparisonFilterPopover(c *ui.Context, p tokens, side *comparisonSide, target commandTarget, label string, index int, anchor ui.Element, fields func() ui.Element) {
+	open := &side.filterPopovers[index]
+	anchor.Role(ui.RoleDisclosure).Expanded(*open).OnClick(func() {
+		next := !*open
+		side.filterPopovers = [comparisonFilterCount]bool{}
+		*open = next
+	})
+	if *open {
+		anchor.Background(p.theme.Accent)
+	}
+	var first ui.Element
+	ui.Popover(c, anchor, open, func() {
+		ui.Column(c).Width(logFilterPopupWidth).Gap(gap).Children(func() {
+			first = fields()
+			if side.filterMessage != "" {
+				ui.Text(c, side.filterMessage).FillWidth().TextColor(p.theme.Danger)
+			}
+			ui.Row(c).FillWidth().Gap(gap).Children(func() {
+				for _, button := range []struct {
+					id   commandID
+					text string
+				}{{applyComparisonFilters, "Apply"}, {clearComparisonFilters, "Clear Filters"}} {
+					ui.Button(c.Key(string(button.id)), button.text).Height(controlHeight).
+						Label(commandLabel(button.id) + " " + label).OnClick(func() { a.run(button.id, target) })
+				}
+			})
+		})
+	})
+	// Let MyGo record the opener before focus moves into the overlay.
+	first.AutoFocus()
 }

@@ -19,6 +19,9 @@ func TestComparisonHashRegexAndCaseOptions(t *testing.T) {
 		ids = append(ids, f.git("rev-parse", "HEAD"))
 	}
 	f.git("checkout", "main")
+	f.write("main.txt", "main only\n")
+	f.git("add", "--", "main.txt")
+	f.git("commit", "-m", "Main only")
 	r := f.read()
 	c, err := f.g.ReadMissingBranchComparison(context.Background(), r, "refs/heads/options")
 	if err != nil {
@@ -46,6 +49,21 @@ func TestComparisonHashRegexAndCaseOptions(t *testing.T) {
 			}
 		})
 	}
+	t.Run("opposite direction hashes never escape the fixed range", func(t *testing.T) {
+		for _, direction := range []domain.RevisionComparison{c, {Left: c.Right, Right: c.Left, AncestryBoundary: c.AncestryBoundary}} {
+			for _, match := range []bool{true, false} {
+				hash := direction.Right
+				if match {
+					hash = direction.Left
+				}
+				direction.Filter = domain.ComparisonLogFilter{Hash: hash}
+				page, err := f.g.ReadComparisonCommits(context.Background(), r.Root, direction, 0, 100)
+				if err != nil || page.HasMore || match && (len(page.Commits) != 1 || page.Commits[0].Hash != hash) || !match && len(page.Commits) != 0 {
+					t.Fatalf("range %s..%s, hash %s: %+v %v", direction.Right, direction.Left, hash, page, err)
+				}
+			}
+		}
+	})
 	if after := f.read(); after.Head != r.Head || after.IndexVersion != r.IndexVersion || after.WorktreeVersion != r.WorktreeVersion {
 		t.Fatal("query changed repository")
 	}
