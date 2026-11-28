@@ -242,7 +242,7 @@ func TestScopedShortcutPriorityAndTextInput(t *testing.T) {
 	}
 	a.Layout.HideCommit = false
 	tt.Frame()
-	if err := tt.Click("Amend last commit"); err != nil {
+	if err := tt.Click("Amend"); err != nil {
 		t.Fatal(err)
 	}
 	if a.shortcutScope != application.KeymapToolWindow {

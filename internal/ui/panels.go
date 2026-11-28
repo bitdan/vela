@@ -37,10 +37,13 @@ func (a *Workspace) commit(c *ui.Context, p tokens) {
 			s.Repository.Staged, &r.staged, &r.stagedIndex, &s.Staged, &r.stagedChosen)
 		if s.Repository.Root == "" {
 			divider(c, p)
-			ui.Column(c).FillWidth().Padding(gap, inset).Gap(gap).Children(func() {
-				ui.Checkbox(c, &s.Amend, "Amend last commit")
-				ui.TextArea(c, &s.Message).Label("Commit message").Placeholder("Commit message").Height(66).FillWidth()
-				a.button(c, commitMock, "Preview Commit")
+			ui.Column(c).FillWidth().Padding(commitPanelVerticalInset, gap).Gap(logToolbarGap).Children(func() {
+				a.commitMessageEditor(c, p, false, false)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					a.button(c, commitMock, "Preview Commit")
+					ui.Box(c).Grow(1)
+					a.commitOptionsButton(c, p)
+				})
 			})
 		} else if !s.Repository.ResolvingConflicts() || s.Repository.Rebase.Editing() {
 			a.commitForm(c, p)
@@ -53,8 +56,8 @@ func (a *Workspace) fileList(c *ui.Context, p tokens, title, source, empty strin
 	working := source == "working" || source == "staged"
 	if working {
 		detail := fileCount(len(files))
-		if source == "staged" && len(a.Model.Active().Changelists.Lists) > 1 {
-			detail += " · all lists"
+		if source == "staged" {
+			detail += " · all changelists"
 		}
 		heading(c, p, title, detail)
 	}

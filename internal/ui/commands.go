@@ -93,7 +93,8 @@ var commands = map[commandID]string{
 	applyComparisonFilters: "Apply Comparison Filters", clearComparisonFilters: "Clear Comparison Filters",
 	toggleShelfFile: "Toggle Unshelve File", selectShelfAll: "Select All Unshelve Files", clearShelfSelection: "Clear Unshelve File Selection",
 	toggleImportedFile: "Toggle Imported Patch File", toggleImportedHunk: "Toggle Imported Patch Hunk", selectImportedAll: "Select All Imported Hunks", clearImportedSelection: "Clear Imported Hunk Selection", toggleImportedReverse: "Reverse Imported Patch", toggleImportedThreeWay: "Apply with 3-way merge",
-	configureSigning:      "Configure GPG Key…",
+	configureSigning:     "Configure GPG Key…",
+	commitMessageHistory: "Commit Message History", showCommitOptions: "Show Commit Options",
 	confirmCommitWarnings: "Commit Anyway", cancelCommitWarnings: "Cancel Commit Warnings",
 	showTasks: "Task Center", cancelSelectedTask: "Cancel Selected Task", clearTaskHistory: "Clear Completed Tasks",
 	importPatch: "Import Patch…", previewImportedPatch: "Preview Imported Patch", applyImportedPatch: "Apply Imported Patch",
@@ -177,6 +178,19 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	}
 	if id == configureSigning {
 		return a.disabledFor(showSettings, target)
+	}
+	if id == showCommitOptions {
+		return a.disabledFor(showSettings, target)
+	}
+	if id == commitMessageHistory {
+		s := a.Model.Active()
+		if a.repositoryWrite == s.Repository.Root && s.Repository.Root != "" {
+			return "Wait for the current Git operation to finish"
+		}
+		if !slices.ContainsFunc(s.Repository.History, func(entry domain.Commit) bool { return strings.TrimSpace(commitHistoryMessage(entry)) != "" }) {
+			return "No commit messages in loaded history"
+		}
+		return ""
 	}
 	if id == confirmCommitWarnings || id == cancelCommitWarnings {
 		return a.commitWarningDisabled(id)
@@ -781,6 +795,9 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.repo().branchSearchFocus = true
 	case showSettings:
 		a.openSettings()
+	case showCommitOptions:
+		a.openSettings()
+		a.settings.page = "Commit"
 	case refreshLog:
 		a.Model.Active().HistoryState = application.HistoryReady
 		a.record("Refreshed mock history")

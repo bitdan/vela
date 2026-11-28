@@ -20,6 +20,7 @@ const (
 	logFilterEditorHeight                                    = 90
 	logPathChooserWidth, logPathChooserHeight                = 420, 320
 	logAuthorWidth, logDateWidth, logHashWidth, logRefWidth  = 84, 112, 64, 110
+	commitPanelVerticalInset, commitMessageHeight            = 4, 66
 	comparisonDirectionHeight, comparisonGraphWidth          = 20, 36
 	comparisonPaneSplit                                      = 70
 )

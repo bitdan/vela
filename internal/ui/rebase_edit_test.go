@@ -59,7 +59,7 @@ func TestInteractiveRebaseEditScreenshots(t *testing.T) {
 			if !tester.HasText("Rebase stopped for editing at aaaaaaaa first") {
 				t.Fatal("missing Edit stop banner")
 			}
-			for _, label := range []string{"Split Commit", "Continue Rebase", "Abort Rebase", "Amend last commit"} {
+			for _, label := range []string{"Split Commit", "Continue Rebase", "Abort Rebase", "Amend"} {
 				if item, ok := tester.Access(label); !ok || item.Disabled {
 					t.Fatalf("%s is absent or disabled during Edit: %+v; Split reason: %q", label, item, a.disabledFor(splitRebaseCommit, commandTarget{}))
 				}

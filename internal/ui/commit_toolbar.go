@@ -16,7 +16,7 @@ const (
 	collapseChanges commandID = "changes.collapse-all"
 )
 
-const commitToolSize = 24
+const commitToolSize = logActionSize
 const viewChangeOptions commandID = "changes.view-options"
 
 var commitIcons = map[commandID]*ui.SVG{
@@ -42,6 +42,8 @@ var commitIcons = map[commandID]*ui.SVG{
 	previewDiff:            changeIcon(`M2 5h12l-3-3m3 3-3 3M14 11H2l3-3m-3 3 3 3`),
 	shelveSilently:         changeIcon(`M8 1v8M5 6l3 3 3-3M2 8v5a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V8`),
 	viewChangeOptions:      changeIcon(`M1 8s2.5-4.5 7-4.5S15 8 15 8s-2.5 4.5-7 4.5S1 8 1 8zm9 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0z`),
+	commitMessageHistory:   changeIcon("M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0zM8 4.5V8l2.5 1.5"),
+	showCommitOptions:      changeIcon("M8 2v2m0 8v2M2 8h2m8 0h2M3.75 3.75l1.4 1.4m5.7 5.7 1.4 1.4m0-8.5-1.4 1.4m-5.7 5.7-1.4 1.4M12 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zm-2.5 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z"),
 	locateChange:           changeIcon(`M8 1v4m0 6v4M1 8h4m6 0h4M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0z`),
 	expandChanges:          changeIcon(`m5 5 3-3 3 3m-6 6 3 3 3-3`),
 	collapseChanges:        changeIcon(`m5 2 3 3 3-3m-6 12 3-3 3 3`),
@@ -69,17 +71,17 @@ func appendIgnored(files []domain.File) []domain.File {
 }
 
 func commitIcon(c *ui.Context, id commandID, label string) ui.Element {
-	return ui.ButtonBase(c.Key(string(id))).Size(commitToolSize, commitToolSize).Center().
-		Label(label).Children(func() { ui.Icon(c, commitIcons[id]).Size(15, 15) })
+	return ui.ButtonBase(c.Key(string(id))).Size(logActionSize, logActionSize).Center().Radius(logToolbarRadius).
+		Label(label).Children(func() { ui.Icon(c, commitIcons[id]).Size(logToolbarIconSize, logToolbarIconSize) })
 }
 
 func logToolbarIcon(c *ui.Context, id commandID, label string) ui.Element {
-	return commitIcon(c, id, label).Size(logActionSize, logActionSize)
+	return commitIcon(c, id, label)
 }
 
 func (a *Workspace) commitToolbar(c *ui.Context, p tokens) {
 	r := a.repo()
-	ui.Row(c).Height(headerHeight).FillWidth().Padding(0, gap).Gap(2).AlignItems(ui.Center).Children(func() {
+	logToolbarRow(c).Padding(0, gap).Label("Commit toolbar").Children(func() {
 		tool := func(id commandID, shortcut string, target commandTarget) {
 			label := commandLabel(id)
 			reason := a.disabledFor(id, target)
@@ -126,7 +128,7 @@ func (a *Workspace) commitToolbar(c *ui.Context, p tokens) {
 				a.run(showIgnored, commandTarget{})
 			}
 		})
-		ui.Box(c).Width(1).Height(16).Background(p.theme.Border)
+		ui.Box(c).Width(1).Height(logDividerHeight).Background(p.theme.Border)
 		tool(locateChange, "", target)
 		tool(expandChanges, "", commandTarget{})
 		tool(collapseChanges, "", commandTarget{})
