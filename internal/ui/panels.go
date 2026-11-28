@@ -42,7 +42,7 @@ func (a *Workspace) commit(c *ui.Context, p tokens) {
 				ui.TextArea(c, &s.Message).Label("Commit message").Placeholder("Commit message").Height(66).FillWidth()
 				a.button(c, commitMock, "Preview Commit")
 			})
-		} else if !s.Repository.ResolvingConflicts() {
+		} else if !s.Repository.ResolvingConflicts() || s.Repository.Rebase.Editing() {
 			a.commitForm(c, p)
 		}
 	})

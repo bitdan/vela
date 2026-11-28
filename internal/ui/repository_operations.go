@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"vela/internal/application"
 	"vela/internal/domain"
 )
 
@@ -85,6 +86,10 @@ func (a *Workspace) repositoryOperationDisabled(id commandID, target commandTarg
 	case continueMerge, abortMerge, continueRebase, skipRebase, abortRebase, continueSequence, skipSequence, abortSequence:
 		if a.updateDirtyBuffer(repo.Root) {
 			return "Save or discard unsaved source documents before continuing or aborting"
+		}
+	case splitRebaseCommit:
+		if a.updateDirtyBuffer(repo.Root) {
+			return "Save or discard unsaved source documents before splitting"
 		}
 	}
 	switch {
@@ -198,6 +203,19 @@ func (a *Workspace) repositoryOperationDisabled(id commandID, target commandTarg
 		if id == continueRebase && len(repo.Conflicts) > 0 {
 			return "Resolve all conflicted files"
 		}
+		if id == continueRebase && repo.Rebase.Editing() && application.RebaseEditDirty(repo) {
+			return domain.RebaseEditContinueReason
+		}
+	case splitRebaseCommit:
+		if !repo.Rebase.Editing() || (target.source != "" && target.source != repo.Rebase.EditHead) {
+			return "Select the commit where Rebase stopped for editing"
+		}
+		if repo.Head != repo.Rebase.EditHead {
+			return domain.RebaseEditChangedReason
+		}
+		if application.RebaseEditDirty(repo) {
+			return domain.RebaseEditSplitDirtyReason
+		}
 	case continueSequence, skipSequence, abortSequence:
 		if !repo.Sequencer.Active() {
 			return "No cherry-pick or revert is in progress"
@@ -310,7 +328,7 @@ func (a *Workspace) openRepositoryOperation(id commandID, target commandTarget) 
 		s.configureSequence(repo, id, commit)
 	case mergeBranch, continueMerge, abortMerge, acceptCurrent, acceptIncoming, markResolved:
 		s.configureMerge(repo, id, target)
-	case rebaseBranch, continueRebase, skipRebase, abortRebase:
+	case rebaseBranch, continueRebase, skipRebase, abortRebase, splitRebaseCommit:
 		s.configureRebase(repo, id, target)
 	case newBranch:
 		s.label, s.detail = "Create Branch", "Start point: "+branch
@@ -488,6 +506,10 @@ func (a *Workspace) repositoryOperationView(c *ui.Context, p tokens) {
 }
 
 func (a *Workspace) applyRepositoryOperation(s *repositoryOperationDialog) {
+	if s.op.Kind == domain.SplitRebaseCommit && (a.Model.Active().Repository.Root != s.root || a.updateDirtyBuffer(s.root)) {
+		s.message = "Return to the original repository and save unsaved source documents before splitting"
+		return
+	}
 	if (s.op.Kind == domain.CheckoutRebase || s.op.Kind == domain.CheckoutUpdate) && (a.Model.Active().Repository.Root != s.root || a.updateDirtyBuffer(s.root)) {
 		s.message = "Return to the original repository and save unsaved source documents before switching branches"
 		return
@@ -544,7 +566,8 @@ func (a *Workspace) applyRepositoryOperation(s *repositoryOperationDialog) {
 	}
 	restoreEditors := func() {}
 	if s.op.Kind == domain.SaveShelf || s.op.Kind == domain.ApplyShelf || s.op.Kind == domain.CheckoutRebase || s.op.Kind == domain.CheckoutUpdate ||
-		s.op.Kind == domain.ContinueSequence || s.op.Kind == domain.SkipSequence || s.op.Kind == domain.AbortSequence {
+		s.op.Kind == domain.ContinueSequence || s.op.Kind == domain.SkipSequence || s.op.Kind == domain.AbortSequence || s.op.Kind == domain.SplitRebaseCommit ||
+		s.snapshot.Rebase.Editing() && (s.op.Kind == domain.ContinueRebase || s.op.Kind == domain.AbortRebase) {
 		restoreEditors = a.lockShelfEditors()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -609,7 +632,11 @@ func (a *Workspace) applyRepositoryOperation(s *repositoryOperationDialog) {
 			message = sequenceTitle(repo.Sequencer) + " paused. Resolve conflicts and continue, or skip an empty commit."
 			s.open = false
 		} else if rebasePaused {
-			message = "Rebase paused. Review the replayed commit before continuing."
+			if repo.Rebase.Editing() {
+				message = rebaseEditStopTitle(repo.Rebase)
+			} else {
+				message = "Rebase paused. Review the replayed commit before continuing."
+			}
 			s.open = false
 		} else if paused {
 			message = "Merge paused. Resolve the conflicted files or abort."
@@ -629,8 +656,14 @@ func (a *Workspace) applyRepositoryOperation(s *repositoryOperationDialog) {
 			s.message = message
 		}
 		a.finishRepositoryWrite(s.root, repo, refreshErr, message)
+		if op.Kind == domain.SplitRebaseCommit && err == nil && refreshErr == nil && repo.Root == s.root && a.Model.Active().Repository.Root == s.root {
+			session := a.Model.Active()
+			session.Message, session.Amend = snapshot.HeadMessage, snapshot.HeadIsRoot
+			a.run(showCommit, commandTarget{})
+		}
 		switch op.Kind {
-		case domain.StartMerge, domain.ContinueMerge, domain.AbortMerge, domain.StartRebase, domain.CheckoutRebase, domain.CheckoutUpdate, domain.ContinueRebase, domain.SkipRebase, domain.AbortRebase:
+		case domain.StartMerge, domain.ContinueMerge, domain.AbortMerge, domain.StartRebase, domain.CheckoutRebase, domain.CheckoutUpdate,
+			domain.ContinueRebase, domain.SkipRebase, domain.AbortRebase, domain.SplitRebaseCommit:
 			a.refreshHistoricalWriteViews(s.root, op)
 		}
 		if refreshErr == nil && (isHistoryWrite(op.Kind) || op.Kind == domain.ContinueSequence || op.Kind == domain.SkipSequence || op.Kind == domain.AbortSequence) {

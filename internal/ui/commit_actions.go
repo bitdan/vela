@@ -35,7 +35,7 @@ func (a *Workspace) commitForm(c *ui.Context, p tokens) {
 	divider(c, p)
 	ui.Column(c).FillWidth().Padding(gap, inset).Gap(gap).Children(func() {
 		ui.Checkbox(c, &s.Amend, "Amend last commit").
-			Disabled(busy || s.Repository.Head == "" || s.Repository.CurrentBranch == "Detached HEAD").
+			Disabled(busy || s.Repository.Head == "" || s.Repository.CurrentBranch == "Detached HEAD" && !s.Repository.Rebase.Editing()).
 			OnChange(func() {
 				if s.Amend && strings.TrimSpace(s.Message) == "" {
 					s.Message = s.Repository.HeadMessage
@@ -72,7 +72,7 @@ func (a *Workspace) commitDisabled() string {
 		return "Refresh the repository before committing"
 	case s.Repository.Bisect.Active():
 		return "End Bisect before committing"
-	case s.Repository.CurrentBranch == "Detached HEAD":
+	case s.Repository.CurrentBranch == "Detached HEAD" && !s.Repository.Rebase.Editing():
 		return "Check out a local branch before committing"
 	case s.Amend && s.Repository.Head == "":
 		return "There is no commit to amend"
@@ -82,7 +82,11 @@ func (a *Workspace) commitDisabled() string {
 		return "Enter a commit message"
 	}
 	if s.Amend {
-		protected, err := domain.ProtectedBranch(a.Layout.VersionControl.Git.ProtectedBranches, s.Repository.CurrentBranch)
+		branch := s.Repository.CurrentBranch
+		if s.Repository.Rebase.Editing() {
+			branch = s.Repository.Rebase.Branch
+		}
+		protected, err := domain.ProtectedBranch(a.Layout.VersionControl.Git.ProtectedBranches, branch)
 		if err != nil {
 			return err.Error()
 		}

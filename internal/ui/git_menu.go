@@ -27,6 +27,8 @@ func (a *Workspace) mainGitMenu(m *ui.Menu) {
 	a.menuGroup(m, target, mergeBranch, rebaseBranch)
 	if len(a.Model.Active().Repository.MergeHeads) > 0 {
 		a.menuGroup(m, target, continueMerge, abortMerge)
+	} else if a.Model.Active().Repository.Rebase.Editing() {
+		a.menuGroup(m, target, splitRebaseCommit, continueRebase, abortRebase)
 	} else if a.Model.Active().Repository.Rebase.Active() {
 		a.menuGroup(m, target, continueRebase, skipRebase, abortRebase)
 	} else if repo := a.Model.Active().Repository; repo.Sequencer.Active() {

@@ -174,11 +174,13 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 	repo.Remotes = parseRemoteURLs(remoteConfig)
 	if repo.Head != "" {
 		repo.LogSnapshot.Tips = append(repo.LogSnapshot.Tips, repo.Head)
-		repo.HeadMessage, err = g.read(ctx, repo.Root, "show", "-s", "--format=format:%B", "--encoding=UTF-8",
+		header, err := g.read(ctx, repo.Root, "show", "-s", "--format=format:%P%x00%B", "--encoding=UTF-8",
 			"--no-notes", "--no-show-signature", repo.Head, "--")
 		if err != nil {
 			return repo, err
 		}
+		parents, message, _ := strings.Cut(header, "\x00")
+		repo.HeadMessage, repo.HeadIsRoot = message, parents == ""
 		if repo.CurrentBranch == "Detached HEAD" {
 			refs[repo.Head] = append(refs[repo.Head], repo.CurrentBranch)
 		}

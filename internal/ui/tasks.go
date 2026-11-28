@@ -29,6 +29,8 @@ func (a *Workspace) TaskOperationName(op domain.RepositoryOperation) string {
 		return "Squash Commits"
 	case domain.InteractiveRebase:
 		return "Interactive Rebase"
+	case domain.SplitRebaseCommit:
+		return "Split Commit"
 	case domain.StageHunk:
 		return "Stage Hunk"
 	case domain.UnstageHunk:

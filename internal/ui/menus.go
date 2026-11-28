@@ -485,6 +485,10 @@ func (a *Workspace) logMenu(m *ui.Menu, index int, entry domain.Commit) {
 	a.menuGroup(m, t, resetRevision, revertCommit, undoCommit)
 	m.Separator()
 	a.menuGroup(m, t, editCommit, fixupCommit, squashCommit, dropCommit, rebaseFrom, pushUpTo)
+	if state := a.Model.Active().Repository.Rebase; state.Editing() && entry.Hash == state.EditHead {
+		m.Separator()
+		a.menuGroup(m, t, splitRebaseCommit, continueRebase, abortRebase)
+	}
 	m.Separator()
 	a.menuGroup(m, t, newBranch, newTag)
 	m.Separator()

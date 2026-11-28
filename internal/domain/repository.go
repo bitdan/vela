@@ -42,6 +42,7 @@ type Repository struct {
 	Worktrees               []Worktree
 	Bisect                  BisectState
 	HeadMessage             string
+	HeadIsRoot              bool
 	Project                 []File
 	ProjectDirectories      []string
 	RemoteBranches          map[string]bool

@@ -20,7 +20,7 @@ const (
 	moveRebaseDown           commandID = "git.move-rebase-commit-down"
 )
 
-var interactiveRebaseActions = []string{"Pick", "Reword", "Squash", "Fixup", "Drop"}
+var interactiveRebaseActions = []string{"Pick", "Reword", "Edit", "Squash", "Fixup", "Drop"}
 
 type interactiveRebaseEntry struct {
 	Commit, Action, Message string
@@ -244,7 +244,12 @@ func (a *Workspace) applyInteractiveRebase() {
 			dialog.plan.Version = ""
 			dialog.ack = false
 		}
-		if updated.Rebase.Active() {
+		if updated.Rebase.Editing() && refreshErr == nil {
+			message = rebaseEditStopTitle(updated.Rebase)
+			if err != nil {
+				message += " · " + err.Error()
+			}
+		} else if updated.Rebase.Active() {
 			message += " · Rebase is paused; resolve and use Continue, Skip or Abort"
 		}
 		a.finishRepositoryWrite(dialog.snapshot.Root, updated, refreshErr, message)
@@ -260,6 +265,9 @@ func (a *Workspace) applyInteractiveRebase() {
 					a.repos[index].logChosen.Clear()
 				}
 			}
+		}
+		if refreshErr == nil && updated.Rebase.Editing() && a.Model.Active().Repository.Root == dialog.snapshot.Root {
+			a.run(showCommit, commandTarget{})
 		}
 	})
 }

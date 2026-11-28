@@ -34,7 +34,12 @@ func (g *Executor) readPatch(ctx context.Context, repo domain.Repository, source
 	if err != nil {
 		return doc, err
 	}
-	if err = g.checkCommitState(ctx, repo.Root, index); err != nil {
+	if repo.Rebase.Editing() {
+		err = g.checkCommitWriteState(ctx, repo, index, true)
+	} else {
+		err = g.checkCommitState(ctx, repo.Root, index)
+	}
+	if err != nil {
 		return doc, err
 	}
 	staged, working, err := g.readStatus(ctx, repo.Root)

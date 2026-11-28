@@ -128,13 +128,17 @@ var commands = map[commandID]string{
 	commitAndPush: "Commit and Push…", stageChanges: "Stage Changes", unstageChanges: "Unstage Changes",
 	continueMerge: "Continue Merge", abortMerge: "Abort Merge", acceptCurrent: "Accept Current", acceptIncoming: "Accept Incoming", markResolved: "Mark Resolved",
 	continueRebase: "Continue Rebase", skipRebase: "Skip Commit", abortRebase: "Abort Rebase",
-	continueSequence: "Continue Operation", skipSequence: "Skip Current Commit", abortSequence: "Abort Operation",
+	splitRebaseCommit: "Split Commit",
+	continueSequence:  "Continue Operation", skipSequence: "Skip Current Commit", abortSequence: "Abort Operation",
 	openMergeEditor: "Resolve in Merge Editor", previousConflict: "Previous Conflict", nextConflict: "Next Conflict",
 	applyCurrentBlock: "Apply Current Block", applyIncomingBlock: "Apply Incoming Block", saveMergeResult: "Apply Changes",
 	closeMergeEditor: "Close Merge Editor",
 }
 
 func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
+	if reason := a.stoppedRebaseCommandReason(id, target); reason != "" {
+		return reason
+	}
 	if isLineHistoryCommand(id) {
 		return a.lineHistoryDisabled(id, target)
 	}
@@ -324,7 +328,7 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 		case newBranch, checkoutBranch, checkoutRebase, checkoutUpdate, fetch, pull, push, updateBranch, updateProject,
 			addRemote, editRemote, removeRemote, renameRemote, editRemoteURLs,
 			renameBranch, deleteBranch, newTag,
-			mergeBranch, continueMerge, abortMerge, rebaseBranch, continueRebase, skipRebase, abortRebase, acceptCurrent, acceptIncoming, markResolved,
+			mergeBranch, continueMerge, abortMerge, rebaseBranch, continueRebase, skipRebase, abortRebase, splitRebaseCommit, acceptCurrent, acceptIncoming, markResolved,
 			cherryPick, revertCommit, continueSequence, skipSequence, abortSequence, resetRevision, stashChanges, unstashChanges, dropStash,
 			newWorktree, showWorktrees, removeWorktree, startBisect, bisectGood, bisectBad, bisectSkip, resetBisect, createBisectWorktree:
 			return a.repositoryOperationDisabled(id, target)
@@ -548,7 +552,7 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		case newBranch, checkoutBranch, checkoutRebase, checkoutUpdate, fetch, pull, push, updateBranch, updateProject,
 			addRemote, editRemote, removeRemote, renameRemote, editRemoteURLs,
 			renameBranch, deleteBranch, newTag,
-			mergeBranch, continueMerge, abortMerge, rebaseBranch, continueRebase, skipRebase, abortRebase, acceptCurrent, acceptIncoming, markResolved,
+			mergeBranch, continueMerge, abortMerge, rebaseBranch, continueRebase, skipRebase, abortRebase, splitRebaseCommit, acceptCurrent, acceptIncoming, markResolved,
 			cherryPick, revertCommit, continueSequence, skipSequence, abortSequence, resetRevision, stashChanges, unstashChanges, dropStash,
 			newWorktree, showWorktrees, removeWorktree, startBisect, bisectGood, bisectBad, bisectSkip, resetBisect, createBisectWorktree:
 			a.openRepositoryOperation(id, target)

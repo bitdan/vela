@@ -630,6 +630,12 @@ func (a *Workspace) statusBar(c *ui.Context, p tokens) {
 		} else {
 			ui.Text(c, a.status).FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted).Grow(1).SingleLine().Ellipsis("…")
 		}
+		if s.Repository.Rebase.Editing() && (a.Layout.HideCommit || r.toolPage != commandLabel(showCommit)) {
+			title := rebaseEditStopTitle(s.Repository.Rebase)
+			ui.ButtonBase(c.Key("rebase-edit-status")).Height(statusHeight-2).MaxWidth(420).Padding(0, gap).Center().Label("Show Rebase Edit controls").Tooltip(title).Children(func() {
+				ui.Text(c, title).FontSize(p.textSize(smallText)).SingleLine().Ellipsis("…")
+			}).OnClick(func() { a.run(showCommit, commandTarget{}) })
+		}
 		ui.ButtonBase(c.Key("task-center")).Height(statusHeight-2).Padding(0, gap).Center().Label("Task Center").Children(func() {
 			ui.Text(c, fmt.Sprintf("Tasks (%d)", a.Tasks.ActiveCount())).FontSize(p.textSize(smallText))
 		}).OnClick(func() { a.run(showTasks, commandTarget{}) })

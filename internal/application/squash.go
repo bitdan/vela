@@ -58,7 +58,7 @@ func ValidateInteractiveRebasePlan(preview domain.CommitRewritePreview, steps []
 		}
 		delete(original, step.Commit)
 		switch step.Action {
-		case domain.RebasePick, domain.RebaseSquash, domain.RebaseFixup:
+		case domain.RebasePick, domain.RebaseEdit, domain.RebaseSquash, domain.RebaseFixup:
 			if step.Message != "" {
 				return errors.New("only Reword steps may carry a replacement message")
 			}

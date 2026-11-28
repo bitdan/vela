@@ -90,12 +90,21 @@ func (s *repositoryOperationDialog) configureRebase(repo domain.Repository, id c
 	case continueRebase:
 		s.op.Kind = domain.ContinueRebase
 		s.detail = "Continue rebasing " + repo.Rebase.Branch + " with the staged resolution."
+		if repo.Rebase.Editing() {
+			s.detail = "Resume rebasing " + repo.Rebase.Branch + " after editing " + commit + "."
+		}
+	case splitRebaseCommit:
+		s.op.Kind = domain.SplitRebaseCommit
+		s.detail = "Split " + repo.Head + " · " + repo.Rebase.EditSubject + ". Move HEAD to its parent and keep the changes in the working tree so you can stage and commit them in parts."
+		if repo.HeadIsRoot {
+			s.detail = "Split root commit " + repo.Head + " · " + repo.Rebase.EditSubject + ". Empty the Index and keep all working files. Stage the first part and use Amend to replace the root, then commit the remaining files."
+		}
 	case skipRebase:
 		s.op.Kind = domain.SkipRebase
 		s.detail = "Skip " + commit + " while rebasing " + repo.Rebase.Branch + ". Its changes and any resolution for this step will be discarded."
 	case abortRebase:
 		s.op.Kind = domain.AbortRebase
-		s.detail = "Restore " + repo.Rebase.Branch + " to its pre-rebase tip. Any changes made while resolving this rebase may be lost."
+		s.detail = "Restore " + repo.Rebase.Branch + " and the working tree to their pre-rebase state. Commits created while editing or splitting will be discarded. Uncommitted changes made during this rebase may be lost."
 	}
 }
 
@@ -111,7 +120,10 @@ func (a *Workspace) mergeControls(c *ui.Context, p tokens) {
 	repo := s.Repository
 	title := "Merge in progress"
 	actions := []commandID{continueMerge, abortMerge}
-	if repo.Rebase.Active() {
+	if repo.Rebase.Editing() {
+		title = rebaseEditStopTitle(repo.Rebase)
+		actions = []commandID{splitRebaseCommit, continueRebase, abortRebase}
+	} else if repo.Rebase.Active() {
 		title = "Rebasing " + repo.Rebase.Branch
 		actions = []commandID{continueRebase, skipRebase, abortRebase}
 	} else if repo.Sequencer.Active() {
@@ -125,7 +137,10 @@ func (a *Workspace) mergeControls(c *ui.Context, p tokens) {
 		actions = nil
 	}
 	ui.Column(c).FillWidth().Padding(gap, inset).Gap(gap).Children(func() {
-		ui.Text(c, title+" · "+fileCount(len(repo.Conflicts))+" unresolved").Bold()
+		if !repo.Rebase.Editing() {
+			title += " · " + fileCount(len(repo.Conflicts)) + " unresolved"
+		}
+		ui.Text(c, title).FillWidth().Bold()
 		ui.Row(c).Gap(gap).Wrap().Children(func() {
 			for _, id := range actions {
 				a.button(c, id, sequenceActionLabel(repo, id))
