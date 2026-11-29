@@ -148,17 +148,22 @@ func TestImportedPatchThreeWayScreenshots(t *testing.T) {
 			if !tt.HasText("Clean 3-way merge") || !tt.HasText("Expected conflict") {
 				t.Fatal("preview does not distinguish clean and conflicted files")
 			}
-			exportSessionScreenshot(t, tt, "patch-three-way-preview-"+theme)
+			exportSessionScreenshot(t, tt, "f6-apply-patch-three-way-preview-"+theme)
 			click("Apply Patch")
-			if a.patchImport != nil || !tt.HasText("Unmerged files") || !strings.Contains(a.status, "1 clean · 1 conflicted") {
-				t.Fatalf("conflicts did not reach Changes: %q", a.status)
+			if a.patchImport == nil || a.patchImport.result == nil || a.patchImport.result.kind != patchResultConflict || !tt.HasText("Patch applied with conflicts") || !strings.Contains(a.status, "1 clean · 1 conflicted") {
+				t.Fatalf("conflicts did not produce a differentiated result: %q", a.status)
+			}
+			exportSessionScreenshot(t, tt, "f6-apply-patch-conflict-result-"+theme)
+			click(commandLabel(resolveImportedPatchConflicts))
+			if a.patchImport != nil || !tt.HasText("Unmerged files") || a.Model.Active().Working != conflictPath {
+				t.Fatal("Resolve in Changes did not focus the imported conflict")
 			}
 			for _, id := range []commandID{continueMerge, abortMerge, continueRebase, abortRebase, continueSequence, abortSequence} {
 				if _, ok := tt.Access(commandLabel(id)); ok {
 					t.Fatalf("standalone conflict exposed %s", commandLabel(id))
 				}
 			}
-			exportSessionScreenshot(t, tt, "patch-three-way-changes-"+theme)
+			exportSessionScreenshot(t, tt, "f6-apply-patch-changes-"+theme)
 			before := a.Layout.Commit
 			tt.Press(409, 200)
 			tt.Move(469, 200)
@@ -218,8 +223,14 @@ func TestImportedPatchThreeWayCancelRefresh(t *testing.T) {
 	repo.Staged = []domain.File{{Path: "clean.txt", Status: "M"}, {Path: "unrelated.txt", Status: "M"}}
 	complete(repo, context.Canceled, nil)
 	tt.Frame()
-	if a.patchImport != nil || !strings.Contains(a.status, "1 staged · 1 conflicted after refresh") || !tt.HasText("Unmerged files") {
+	if a.patchImport == nil || a.patchImport.result == nil || a.patchImport.result.kind != patchResultConflict || !strings.Contains(a.status, "1 staged · 1 conflicted after refresh") {
 		t.Fatalf("canceled import did not report refreshed changes: %q", a.status)
+	}
+	if err := tt.Click(commandLabel(resolveImportedPatchConflicts)); err != nil {
+		t.Fatal(err)
+	}
+	if a.patchImport != nil || !tt.HasText("Unmerged files") || a.Model.Active().Working != "conflict.txt" {
+		t.Fatal("canceled conflict result did not resolve into Changes")
 	}
 }
 

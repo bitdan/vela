@@ -93,6 +93,7 @@ var commands = map[commandID]string{
 	applyComparisonFilters: "Apply Comparison Filters", clearComparisonFilters: "Clear Comparison Filters",
 	toggleShelfFile: "Toggle Unshelve File", selectShelfAll: "Select All Unshelve Files", clearShelfSelection: "Clear Unshelve File Selection",
 	toggleImportedFile: "Toggle Imported Patch File", toggleImportedHunk: "Toggle Imported Patch Hunk", selectImportedAll: "Select All Imported Hunks", clearImportedSelection: "Clear Imported Hunk Selection", toggleImportedReverse: "Reverse Imported Patch", toggleImportedThreeWay: "Apply with 3-way merge",
+	browseImportedPatch: "Browse…", toggleImportedDiff: "Show Imported Patch Diff", resolveImportedPatchConflicts: "Resolve in Changes",
 	configureSigning:     "Configure GPG Key…",
 	commitMessageHistory: "Commit Message History", showCommitOptions: "Show Commit Options",
 	confirmCommitWarnings: "Commit Anyway", cancelCommitWarnings: "Cancel Commit Warnings",
@@ -488,6 +489,17 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 	switch id {
 	case importPatch:
 		a.choosePatchSource()
+		return
+	case browseImportedPatch:
+		a.browsePatchImport()
+		return
+	case toggleImportedDiff:
+		if a.patchImport != nil {
+			a.patchImport.showDiff = !a.patchImport.showDiff
+		}
+		return
+	case resolveImportedPatchConflicts:
+		a.resolvePatchImportConflicts()
 		return
 	case previewImportedPatch:
 		a.previewPatchImport()

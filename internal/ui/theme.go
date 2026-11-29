@@ -27,6 +27,9 @@ const (
 	rebaseDialogRowHeight, rebaseRewordHeight                = 22, 110
 	rebaseDialogSplit, rebaseDetailsSplit                    = 50, 67
 	rebaseDialogActionWidth, rebaseDialogHashWidth           = 58, 58
+	patchDialogWidth, patchDialogHeight                      = 900, 700
+	patchDialogTargetWidth, patchDialogStripWidth            = 140, 56
+	patchMappingPopupWidth, patchDialogReviewSplit           = 360, 62
 )
 
 type tokens struct {

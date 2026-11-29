@@ -32,7 +32,7 @@ func isPatchSelectionCommand(id commandID) bool {
 }
 
 func isPatchImportCommand(id commandID) bool {
-	return id == importPatch || id == previewImportedPatch || id == applyImportedPatch || isPatchSelectionCommand(id)
+	return id == importPatch || id == browseImportedPatch || id == toggleImportedDiff || id == resolveImportedPatchConflicts || id == previewImportedPatch || id == applyImportedPatch || isPatchSelectionCommand(id)
 }
 
 func (a *Workspace) patchSelectionDisabled(id commandID, target commandTarget) string {
@@ -96,85 +96,99 @@ func (a *Workspace) runPatchSelection(id commandID, target commandTarget) {
 func (a *Workspace) patchSelectionList(c *ui.Context, p tokens) {
 	s := a.patchImport
 	busy := s.busy || s.picking || s.request != nil
-	ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Choose files and hunks").Grow(1)
-		ui.Button(c, "Select All").Label(commandLabel(selectImportedAll)).Disabled(busy).OnClick(func() { a.run(selectImportedAll, commandTarget{}) })
-		ui.Button(c, "Clear").Label(commandLabel(clearImportedSelection)).Disabled(busy).OnClick(func() { a.run(clearImportedSelection, commandTarget{}) })
+	ui.Column(c).Grow(1).FillWidth().Children(func() {
+		s.pathsList.Selected = &s.selectedPath
+		s.pathsList.Key = func(i int) any { row := s.rows[i]; return patchImportIdentity{s.input.Files[row.file].Path, row.hunk} }
+		s.pathsList.Label = func(i int) string {
+			row := s.rows[i]
+			file := s.input.Files[row.file]
+			destination, err := s.mappedPatchPath(file.Path)
+			if err != nil {
+				destination = "invalid mapping"
+			}
+			if row.hunk < 0 {
+				if file.Kind != "" {
+					return s.structuralPatchLabel(file)
+				}
+				return file.Path + " → " + destination
+			}
+			header, _, _ := strings.Cut(file.Hunks[row.hunk].Text, "\n")
+			return file.Path + " → " + destination + " · " + header
+		}
+		list := ui.List(c, &s.pathsList, len(s.rows), func(i int) {
+			row := s.rows[i]
+			file := s.input.Files[row.file]
+			destination, err := s.mappedPatchPath(file.Path)
+			if err != nil {
+				destination = "invalid mapping"
+			}
+			chosen := s.chosen[file.Path]
+			label, checked, id := file.Path, true, toggleImportedFile
+			indent := float32(0)
+			if row.hunk >= 0 {
+				label, _, _ = strings.Cut(file.Hunks[row.hunk].Text, "\n")
+				checked, id, indent = chosen[row.hunk], toggleImportedHunk, inset*2
+			} else {
+				count := 0
+				for _, yes := range chosen {
+					if yes {
+						count++
+					}
+				}
+				checked = count == len(chosen)
+				label = fmt.Sprintf("%s (%d/%d hunks)", file.Path, count, len(chosen))
+				if destination != file.Path {
+					label = fmt.Sprintf("%s → %s (%d/%d)", file.Path, destination, count, len(chosen))
+				}
+				if file.Kind != "" {
+					label = s.structuralPatchLabel(file)
+				}
+				if review := s.doc.ThreeWayReview; review != nil {
+					switch review.Files[destination] {
+					case domain.PatchAppliesDirectly:
+						label += " · Applies directly"
+					case domain.PatchMergeClean:
+						label += " · Clean 3-way merge"
+					case domain.PatchMergeConflict:
+						label += " · Expected conflict"
+					}
+				}
+			}
+			target := commandTarget{source: file.Path, index: row.hunk}
+			ui.Row(c).FillWidth().Height(rowHeight).Padding(0, gap, 0, gap+indent).AlignItems(ui.Center).Children(func() {
+				ui.Checkbox(c.Key("patch-choice"), &checked, label).Label(file.Path + " → " + destination + " · " + label).FillWidth().Disabled(busy).Tooltip(file.Path + " → " + destination).OnChange(func() { a.run(id, target) })
+			})
+		}).FillWidth().Grow(1).Label("Imported patch file and hunk selection")
+		if s.focusTree {
+			list.Focus()
+			s.focusTree = false
+		}
+		if len(s.rows) == 0 {
+			list.Children(func() { ui.Text(c, "No changes detected").Padding(inset).TextColor(p.theme.TextMuted) })
+		}
+		if list.Submitted() && !s.showDiff && a.patchImportDisabled(toggleImportedDiff) == "" {
+			a.run(toggleImportedDiff, commandTarget{})
+		}
+		if mapping := s.selectedPatchMapping(); mapping != "" {
+			ui.ScrollHorizontal(c).FillWidth().Height(rowHeight).Label("Selected patch source and destination").Children(func() { ui.Text(c, mapping).SingleLine() })
+		}
 	})
-	s.pathsList.Selected = &s.selectedPath
-	s.pathsList.Key = func(i int) any { row := s.rows[i]; return patchImportIdentity{s.input.Files[row.file].Path, row.hunk} }
-	s.pathsList.Label = func(i int) string {
-		row := s.rows[i]
-		file := s.input.Files[row.file]
-		destination, err := s.mappedPatchPath(file.Path)
-		if err != nil {
-			destination = "invalid mapping"
-		}
-		if row.hunk < 0 {
-			if file.Kind != "" {
-				return s.structuralPatchLabel(file)
-			}
-			return file.Path + " → " + destination
-		}
-		header, _, _ := strings.Cut(file.Hunks[row.hunk].Text, "\n")
-		return file.Path + " → " + destination + " · " + header
+}
+
+func (s *patchImportDialog) selectedPatchMapping() string {
+	if s.selectedPath < 0 || s.selectedPath >= len(s.rows) {
+		return ""
 	}
-	ui.List(c, &s.pathsList, len(s.rows), func(i int) {
-		row := s.rows[i]
-		file := s.input.Files[row.file]
-		destination, err := s.mappedPatchPath(file.Path)
-		if err != nil {
-			destination = "invalid mapping"
-		}
-		chosen := s.chosen[file.Path]
-		label, checked, id := file.Path, true, toggleImportedFile
-		indent := float32(0)
-		if row.hunk >= 0 {
-			label, _, _ = strings.Cut(file.Hunks[row.hunk].Text, "\n")
-			checked, id, indent = chosen[row.hunk], toggleImportedHunk, inset*2
-		} else {
-			count := 0
-			for _, yes := range chosen {
-				if yes {
-					count++
-				}
-			}
-			checked = count == len(chosen)
-			label = fmt.Sprintf("%s (%d/%d hunks)", file.Path, count, len(chosen))
-			if destination != file.Path {
-				label = fmt.Sprintf("%s → %s (%d/%d)", file.Path, destination, count, len(chosen))
-			}
-			if file.Kind != "" {
-				label = s.structuralPatchLabel(file)
-			}
-			if review := s.doc.ThreeWayReview; review != nil {
-				switch review.Files[destination] {
-				case domain.PatchAppliesDirectly:
-					label += " · Applies directly"
-				case domain.PatchMergeClean:
-					label += " · Clean 3-way merge"
-				case domain.PatchMergeConflict:
-					label += " · Expected conflict"
-				}
-			}
-		}
-		target := commandTarget{source: file.Path, index: row.hunk}
-		ui.Row(c).FillWidth().Height(rowHeight).Padding(0, gap, 0, gap+indent).AlignItems(ui.Center).Children(func() {
-			ui.Checkbox(c.Key("patch-choice"), &checked, label).Label(file.Path + " → " + destination + " · " + label).FillWidth().Disabled(busy).Tooltip(file.Path + " → " + destination).OnChange(func() { a.run(id, target) })
-		})
-	}).FillWidth().Height(min(5*rowHeight, float32(len(s.rows))*rowHeight)).Label("Imported patch file and hunk selection")
-	if s.selectedPath >= 0 && s.selectedPath < len(s.rows) {
-		row := s.rows[s.selectedPath]
-		source := s.input.Files[row.file].Path
-		destination, err := s.mappedPatchPath(source)
-		if err != nil {
-			destination = err.Error()
-		}
-		if s.input.Files[row.file].Kind == "R" {
-			source = s.input.Files[row.file].OldPath + " → " + source
-		}
-		ui.ScrollHorizontal(c).FillWidth().Height(rowHeight).Label("Selected patch source and destination").Children(func() { ui.Text(c, source+" → "+destination).SingleLine() })
+	row := s.rows[s.selectedPath]
+	source := s.input.Files[row.file].Path
+	destination, err := s.mappedPatchPath(source)
+	if err != nil {
+		destination = err.Error()
 	}
+	if s.input.Files[row.file].Kind == "R" {
+		source = s.input.Files[row.file].OldPath + " → " + source
+	}
+	return source + " → " + destination
 }
 
 func (s *patchImportDialog) structuralPatchLabel(file domain.PatchDocument) string {
