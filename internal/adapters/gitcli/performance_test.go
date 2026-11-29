@@ -58,7 +58,11 @@ func BenchmarkGitCLIPerformance(b *testing.B) {
 		importBenchmarkRepository(b, git, ctx, root, &stream)
 		cancel()
 		b.Run("BranchTagListing", func(b *testing.B) {
-			benchmarkRefListing(b, git, root)
+			benchmarkRefListing(b, git, root, 0)
+		})
+		b.Run("BranchTagListingWithRemote", func(b *testing.B) {
+			configureBenchmarkRefUpstreams(b, root)
+			benchmarkRefListing(b, git, root, benchmarkTrackedRefs)
 		})
 	})
 	b.Run("LargeText100MB", func(b *testing.B) {
@@ -177,7 +181,7 @@ func benchmarkStatusRefresh(b *testing.B, git *Executor, root string, want int) 
 	}
 }
 
-func benchmarkRefListing(b *testing.B, git *Executor, root string) {
+func benchmarkRefListing(b *testing.B, git *Executor, root string, wantUpstreams int) {
 	b.Helper()
 	repo := domain.Repository{Root: root}
 	ctx, cancel := context.WithTimeout(b.Context(), 30*time.Second)
@@ -186,7 +190,7 @@ func benchmarkRefListing(b *testing.B, git *Executor, root string) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	var refs string
+	var refs refListing
 	for b.Loop() {
 		ctx, cancel := context.WithTimeout(b.Context(), 30*time.Second)
 		output, err := git.readRefListing(ctx, root, includeUpstreams)
@@ -196,19 +200,21 @@ func benchmarkRefListing(b *testing.B, git *Executor, root string) {
 		}
 		refs = output
 	}
+	parseRefListing(&repo, refs)
 	var local, remote, tags int
-	for line := range strings.SplitSeq(refs, "\n") {
+	for ref := range repo.Refs {
 		switch {
-		case strings.HasPrefix(line, "refs/heads/"):
+		case strings.HasPrefix(ref, "refs/heads/"):
 			local++
-		case strings.HasPrefix(line, "refs/remotes/"):
+		case strings.HasPrefix(ref, "refs/remotes/"):
 			remote++
-		case strings.HasPrefix(line, "refs/tags/"):
+		case strings.HasPrefix(ref, "refs/tags/"):
 			tags++
 		}
 	}
-	if local != 1500 || remote != 1500 || tags != 1000 {
-		b.Fatalf("listed %d local branches, %d remote branches and %d tags", local, remote, tags)
+	if local != 1500 || remote != 1500 || tags != 1000 || len(repo.Upstreams) != wantUpstreams {
+		b.Fatalf("listed %d local branches, %d remote branches, %d tags and %d upstreams (want %d upstreams)",
+			local, remote, tags, len(repo.Upstreams), wantUpstreams)
 	}
 }
 

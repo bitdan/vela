@@ -2,29 +2,59 @@ package gitcli
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
 
 	"vela/internal/domain"
 )
 
-func (g *Executor) readRefListing(ctx context.Context, root string, includeUpstreams bool) (string, error) {
-	format := "%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(objecttype)%00%(*objecttype)"
-	if includeUpstreams {
-		format += "%00%(upstream:remotename)%00%(upstream:remoteref)"
-	}
-	return g.read(ctx, root, "for-each-ref", "--sort=refname", "--format="+format, "refs/heads", "refs/remotes", "refs/tags")
+const refListingFormat = "%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(objecttype)%00%(*objecttype)"
+const refUpstreamFormat = refListingFormat + "%00%(upstream:remotename)%00%(upstream:remoteref)"
+
+type refListing struct {
+	withUpstreams    string
+	withoutUpstreams string
 }
 
-func parseRefListing(repo *domain.Repository, output string, includeUpstreams bool) {
-	columnCount := 6
-	if includeUpstreams {
-		columnCount = 8
+func (g *Executor) readRefListing(ctx context.Context, root string, includeUpstreams bool) (refListing, error) {
+	if !includeUpstreams {
+		output, err := g.read(ctx, root, "for-each-ref", "--sort=refname", "--format="+refListingFormat, "refs/heads", "refs/remotes", "refs/tags")
+		return refListing{withoutUpstreams: output}, err
 	}
-	rowCount := strings.Count(output, "\n")
+
+	var listing refListing
+	var localErr, otherErr error
+	var requests sync.WaitGroup
+	requests.Go(func() {
+		listing.withUpstreams, localErr = g.read(ctx, root, "for-each-ref", "--sort=refname", "--format="+refUpstreamFormat, "refs/heads")
+	})
+	listing.withoutUpstreams, otherErr = g.read(ctx, root, "for-each-ref", "--sort=refname", "--format="+refListingFormat, "refs/remotes", "refs/tags")
+	requests.Wait()
+
+	switch {
+	case localErr == nil && otherErr == nil:
+		return listing, nil
+	case localErr == nil:
+		return refListing{}, otherErr
+	case otherErr == nil || otherErr == ctx.Err():
+		return refListing{}, localErr
+	default:
+		return refListing{}, errors.Join(localErr, otherErr)
+	}
+}
+
+func parseRefListing(repo *domain.Repository, listing refListing) {
+	rowCount := strings.Count(listing.withUpstreams, "\n") + strings.Count(listing.withoutUpstreams, "\n")
 	repo.Refs = make(map[string]string, rowCount)
 	repo.RemoteBranches = make(map[string]bool)
 	repo.Upstreams = make(map[string]domain.Upstream)
 	repo.LogSnapshot.Refs = make(map[string][]string)
+	appendRefRows(repo, listing.withUpstreams, 8, rowCount)
+	appendRefRows(repo, listing.withoutUpstreams, 6, rowCount)
+}
+
+func appendRefRows(repo *domain.Repository, output string, columnCount, rowCount int) {
 	for row := range strings.SplitSeq(output, "\n") {
 		fields, ok := splitRefRow(row, columnCount)
 		if !ok {

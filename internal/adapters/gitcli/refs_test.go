@@ -2,9 +2,11 @@ package gitcli
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -83,6 +85,66 @@ func TestReadRepositoryRefListing(t *testing.T) {
 		fixture.git("ls-files", "--stage") != index || fixture.git("status", "--porcelain=v2") != status {
 		t.Fatal("ref reads changed HEAD, index, or worktree")
 	}
+}
+
+func TestReadRepositoryRefListingMatchesFullQuery(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "no-global-config"))
+	fixture := newWorkflow(t)
+	const branch = "主题/review+%#@,(!)"
+	const remoteRef = "refs/remotes/origin/" + branch
+	const remoteHead = "refs/remotes/origin/HEAD"
+	head := fixture.git("rev-parse", "HEAD")
+	taggedCommit := fixture.git("commit-tree", "HEAD^{tree}", "-m", "tagged root")
+	blob := fixture.git("rev-parse", "HEAD:文件 name.txt")
+	fixture.git("remote", "add", "origin", "https://example.test/project.git")
+	fixture.git("update-ref", remoteRef, head)
+	fixture.git("symbolic-ref", remoteHead, remoteRef)
+	fixture.git("branch", "--track", branch, remoteRef)
+	fixture.git("branch", "origin/"+branch)
+	fixture.git("tag", "-a", "发布+%#@,(!)", "-m", "commit tag", taggedCommit)
+	fixture.git("tag", "-a", "file-blob", "-m", "blob tag", blob)
+
+	got := fixture.read()
+	const fullFormat = "%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(objecttype)%00%(*objecttype)%00%(upstream:remotename)%00%(upstream:remoteref)"
+	full, err := fixture.g.read(t.Context(), fixture.root, "for-each-ref", "--sort=refname", "--format="+fullFormat, "refs/heads", "refs/remotes", "refs/tags")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want domain.Repository
+	parseRefListing(&want, refListing{withUpstreams: full})
+	want.LogSnapshot.Tips = append(want.LogSnapshot.Tips, head)
+	slices.Sort(want.LogSnapshot.Tips)
+	want.LogSnapshot.Tips = slices.Compact(want.LogSnapshot.Tips)
+	if want.Upstreams[branch] != (domain.Upstream{Remote: "origin", Branch: branch}) ||
+		want.RemoteSymrefs[remoteHead] != remoteRef || len(want.LogSnapshot.Tips) != 2 {
+		t.Fatalf("full query did not exercise upstreams, symrefs and annotated tips: %+v", want)
+	}
+	for _, field := range []struct {
+		name      string
+		got, want any
+	}{
+		{"Refs", got.Refs, want.Refs},
+		{"Branches", got.Branches, want.Branches},
+		{"RemoteBranches", got.RemoteBranches, want.RemoteBranches},
+		{"Upstreams", got.Upstreams, want.Upstreams},
+		{"RemoteSymrefs", got.RemoteSymrefs, want.RemoteSymrefs},
+		{"LogSnapshot.Refs", got.LogSnapshot.Refs, want.LogSnapshot.Refs},
+		{"LogSnapshot.Tips", got.LogSnapshot.Tips, want.LogSnapshot.Tips},
+	} {
+		if !reflect.DeepEqual(field.got, field.want) {
+			t.Errorf("%s differs from full query: got %#v, want %#v", field.name, field.got, field.want)
+		}
+	}
+
+	t.Run("Canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		listing, err := fixture.g.readRefListing(ctx, fixture.root, true)
+		if !errors.Is(err, context.Canceled) || listing != (refListing{}) {
+			t.Fatalf("canceled ref listing returned %+v, %v", listing, err)
+		}
+	})
 }
 
 func TestReadRepositoryRefConfigVersionsMatchGit(t *testing.T) {

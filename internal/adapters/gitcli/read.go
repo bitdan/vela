@@ -98,11 +98,11 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 	if err != nil {
 		return repo, err
 	}
-	refOutput, err := g.readRefListing(ctx, repo.Root, includeUpstreams)
+	listing, err := g.readRefListing(ctx, repo.Root, includeUpstreams)
 	if err != nil {
 		return repo, err
 	}
-	parseRefListing(&repo, refOutput, includeUpstreams)
+	parseRefListing(&repo, listing)
 	if repo.Head != "" {
 		repo.LogSnapshot.Tips = append(repo.LogSnapshot.Tips, repo.Head)
 		header, err := g.read(ctx, repo.Root, "show", "-s", "--format=format:%P%x00%B", "--encoding=UTF-8",
