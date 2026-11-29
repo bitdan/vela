@@ -17,7 +17,7 @@ import (
 // Hash raw tracked content as well: Git diff can hide assume-unchanged files
 // and clean filters can hide raw edits. Include untracked files for Stash.
 func (g *Executor) worktreeVersion(ctx context.Context, root string) (string, error) {
-	diff, err := g.read(ctx, root, "-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", "--binary", "--ignore-submodules=none", "--")
+	diff, err := g.readWorktreeDiff(ctx, root)
 	if err != nil {
 		return "", err
 	}
@@ -25,6 +25,22 @@ func (g *Executor) worktreeVersion(ctx context.Context, root string) (string, er
 	if err != nil {
 		return "", err
 	}
+	return fingerprintWorktree(ctx, root, diff, paths)
+}
+
+func (g *Executor) worktreeVersionWithPaths(ctx context.Context, root, paths string) (string, error) {
+	diff, err := g.readWorktreeDiff(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	return fingerprintWorktree(ctx, root, diff, paths)
+}
+
+func (g *Executor) readWorktreeDiff(ctx context.Context, root string) (string, error) {
+	return g.read(ctx, root, "-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", "--binary", "--ignore-submodules=none", "--")
+}
+
+func fingerprintWorktree(ctx context.Context, root, diff, paths string) (string, error) {
 	h := sha256.New()
 	dir, err := os.OpenRoot(root)
 	if err != nil {
@@ -32,8 +48,13 @@ func (g *Executor) worktreeVersion(ctx context.Context, root string) (string, er
 	}
 	defer dir.Close()
 	io.WriteString(h, diff)
-	io.WriteString(h, "\x00"+paths)
-	for _, path := range nulFields(paths) {
+	io.WriteString(h, "\x00")
+	io.WriteString(h, paths)
+	var buffer []byte
+	for path := range strings.SplitSeq(strings.TrimSuffix(paths, "\x00"), "\x00") {
+		if path == "" {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
@@ -58,7 +79,10 @@ func (g *Executor) worktreeVersion(ctx context.Context, root string) (string, er
 			if err != nil {
 				return "", err
 			}
-			_, copyErr := io.Copy(h, contextFileReader{ctx, f})
+			if buffer == nil {
+				buffer = make([]byte, 32*1024)
+			}
+			_, copyErr := io.CopyBuffer(h, contextFileReader{ctx, f}, buffer)
 			closeErr := f.Close()
 			if err := errors.Join(copyErr, closeErr); err != nil {
 				return "", err

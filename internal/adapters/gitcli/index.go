@@ -17,10 +17,10 @@ import (
 
 var ErrStaleIndex = errors.New("repository changed since the last refresh")
 
-func (g *Executor) readCheckout(ctx context.Context, repo *domain.Repository) (string, error) {
+func (g *Executor) readHead(ctx context.Context, repo *domain.Repository) error {
 	branch, err := g.run(ctx, repo.Root, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil && branch.exitCode != 1 {
-		return "", err
+		return err
 	}
 	repo.CurrentBranch = strings.TrimPrefix(strings.TrimSuffix(branch.stdout, "\n"), "refs/heads/")
 	if repo.CurrentBranch == "" {
@@ -28,15 +28,26 @@ func (g *Executor) readCheckout(ctx context.Context, repo *domain.Repository) (s
 	}
 	head, err := g.run(ctx, repo.Root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil && head.exitCode != 1 {
-		return "", err
+		return err
 	}
 	repo.Head = strings.TrimSpace(head.stdout)
+	return nil
+}
+
+func (g *Executor) readCheckout(ctx context.Context, repo *domain.Repository) (string, error) {
+	if err := g.readHead(ctx, repo); err != nil {
+		return "", err
+	}
 	index, err := g.read(ctx, repo.Root, "ls-files", "--stage", "-z")
 	if err != nil {
 		return "", err
 	}
-	repo.IndexVersion = fmt.Sprintf("%x", sha256.Sum256([]byte(index)))
+	repo.IndexVersion = indexVersion(index)
 	return index, nil
+}
+
+func indexVersion(index string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(index)))
 }
 
 // UpdateIndex applies an explicit set of complete files and leaves HEAD and the worktree alone.
