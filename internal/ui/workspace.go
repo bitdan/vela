@@ -131,6 +131,7 @@ type Workspace struct {
 	RefreshRepository               func(context.Context, domain.Repository, func(domain.Repository, error))
 	CheckRepositoryRemote           func(context.Context, domain.Repository, application.BackgroundRemotePolicy, func(application.BackgroundRemoteResult, error))
 	branchComparison                *branchComparisonDialog
+	refPicker                       *refPickerState
 	ReadRepositoryComparison        func(context.Context, domain.Repository, string, string, func(domain.RevisionComparison, error))
 	ReadRepositoryComparisonCommits func(context.Context, string, domain.RevisionComparison, int, int, func(domain.CommitLogPage, error))
 	ReadRepositoryComparisonChanges func(context.Context, string, domain.RevisionComparison, []string, func([]domain.ComparisonChangeGroup, error))
@@ -351,6 +352,7 @@ func (a *Workspace) View(c *ui.Context) {
 		a.pending = nil
 		action()
 	}
+	a.fileRefPicker(c, p)
 	if a.clipboard != nil {
 		value := *a.clipboard
 		notice := a.clipboardNotice
@@ -536,9 +538,7 @@ func (a *Workspace) toolbar(c *ui.Context, p tokens) {
 				ui.Text(c, "Demo Mode").TextColor(p.theme.TextMuted)
 			}
 			if !a.welcomeActive() {
-				flatToolMenu(c, p, "Current branch", s.Repository.CurrentBranch, branchIcon, func(m *ui.Menu) {
-					a.branchMenu(m, s.Repository.CurrentBranch)
-				})
+				a.currentBranchPicker(c, p, s.Repository.CurrentBranch)
 			}
 		}
 		ui.Box(c).Grow(1).FillHeight().DragWindow()

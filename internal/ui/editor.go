@@ -46,18 +46,20 @@ func (a *Workspace) openDiff(source string, f domain.File) {
 
 func diffTab(source string, f domain.File) tab {
 	id := "diff:" + source + ":" + f.Path
-	before, after := editor.NewBuffer(f.Old), editor.NewBuffer(f.New)
+	old, next := f.Old, f.New
+	context := "Diff · " + source
+	if left, right, ok := domain.ParseComparisonSource(source); ok {
+		if right == "" {
+			old, next = next, old
+			context = "Compare · Working Tree → " + left[:10]
+		} else {
+			context = "Compare · " + left[:10] + " → " + right[:10]
+		}
+	}
+	before, after := editor.NewBuffer(old), editor.NewBuffer(next)
 	lang := editor.LanguageFor(f.Path)
 	before.SetLanguage(lang)
 	after.SetLanguage(lang)
-	context := "Diff · " + source
-	if left, right, ok := domain.ParseComparisonSource(source); ok {
-		label := "working snapshot"
-		if right != "" {
-			label = right[:10]
-		}
-		context = "Compare · " + left[:10] + " → " + label
-	}
 	return tab{id: id, title: path.Base(f.Path), path: f.Path, source: source, context: context, file: f,
 		diff: &editor.DiffState{Old: before, New: after, Layout: editor.DiffSplit}}
 }
@@ -365,7 +367,11 @@ func (a *Workspace) emptyEditor(c *ui.Context, p tokens) {
 
 func (a *Workspace) tabContent(c *ui.Context, p tokens, entry tab) {
 	if entry.comparison != nil {
-		a.twoWayComparisonView(c, p, entry.comparison)
+		if entry.comparison.mode == "working" {
+			a.workingComparisonView(c, p, entry.comparison)
+		} else {
+			a.twoWayComparisonView(c, p, entry.comparison)
+		}
 		return
 	}
 	heading(c, p, entry.path, entry.context)
@@ -416,6 +422,17 @@ func (a *Workspace) tabContent(c *ui.Context, p tokens, entry tab) {
 		}
 	} else {
 		entry.diff.Font, entry.diff.TabSize = a.editorPreferences()
+		if revision, right, ok := domain.ParseComparisonSource(entry.source); ok && right == "" {
+			oldPath := entry.file.OldPath
+			if oldPath == "" {
+				oldPath = entry.path
+			}
+			ui.Row(c).FillWidth().Height(rowHeight).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "Working Tree · "+entry.path).Width(0).Grow(1).Padding(0, gap).SingleLine().Ellipsis("…")
+				ui.Text(c, revision[:10]+" · "+oldPath).Width(0).Grow(1).Padding(0, gap).SingleLine().Ellipsis("…")
+			})
+			divider(c, p)
+		}
 		editor.DiffView(c.Key(entry.id), entry.diff).Grow(1).FillWidth()
 	}
 }

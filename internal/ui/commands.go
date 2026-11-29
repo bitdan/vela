@@ -74,6 +74,7 @@ type commandTarget struct {
 	tabID             string
 	preview           bool
 	source            string
+	refOID            string
 	comparisonSource  string
 	file              domain.File
 	editorState       *editor.State
@@ -144,6 +145,13 @@ var commands = map[commandID]string{
 }
 
 func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
+	repository := a.Model.Active().Repository
+	if target.refOID != "" && comparisonRefOID(repository, target.source) != target.refOID {
+		return "Reference changed. Reopen the selector to refresh it"
+	}
+	if (id == compareCurrentBranch || id == missingBranchCommits) && isCurrentComparisonRef(repository, target.source) {
+		return "Already on the selected branch"
+	}
 	if reason := a.stoppedRebaseCommandReason(id, target); reason != "" {
 		return reason
 	}
@@ -228,6 +236,9 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	}
 	if isBranchComparisonCommand(id) && (a.Model.Active().Repository.Root != "" || !isBranchComparisonEntry(id)) {
 		return a.branchComparisonDisabled(id, target)
+	}
+	if id == compareBranch {
+		return a.fileRefComparisonDisabled(target)
 	}
 	if id == openDemo || id == leaveDemo {
 		if a.repositoryWrite != "" || a.repositoryOperation != nil || a.repositoryClone != nil || a.repositoryInit != nil {
@@ -447,6 +458,9 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 	if a.disabledFor(id, target) != "" {
 		return
 	}
+	if target.refOID != "" {
+		a.refPicker = nil
+	}
 	if isSquashCommand(id) {
 		if rewriteEntryCommand(id) {
 			a.openCommitRewrite(id, target)
@@ -514,6 +528,10 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 	}
 	if isBranchComparisonCommand(id) && (a.Model.Active().Repository.Root != "" || !isBranchComparisonEntry(id)) {
 		a.runBranchComparison(id, target)
+		return
+	}
+	if id == compareBranch {
+		a.runFileRefComparison(target)
 		return
 	}
 	if id == openDemo {
@@ -827,6 +845,9 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.openSearch(searchActions)
 	case toggleMainMenu:
 		a.mainMenuExpanded = !a.mainMenuExpanded
+		if a.refPicker != nil && a.refPicker.file == "" {
+			a.refPicker = nil
+		}
 	case manageRemotes:
 		a.openRemotes()
 	case initializeRepository:

@@ -52,13 +52,7 @@ func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 					continue
 				}
 				matches[name] = hit
-				parent := tree.folder("", group, folderNode)
-				if dir := path.Dir(display); dir != "." {
-					for segment := range strings.SplitSeq(dir, "/") {
-						parent = tree.folder(parent, segment, folderNode)
-					}
-				}
-				tree.add(parent, name)
+				addBranchTreeRef(&tree, name, group, true)
 			}
 		}
 		outline.prepare(c, p, tree)
@@ -147,6 +141,16 @@ func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 			list.Children(func() { ui.Text(c, "No matching branches").Padding(inset).TextColor(p.theme.TextMuted) })
 		}
 	})
+}
+
+func addBranchTreeRef(tree *folderTree, name, group string, directories bool) {
+	parent := tree.folder("", group, folderNode)
+	if dir := path.Dir(displayBranch(name)); directories && dir != "." {
+		for segment := range strings.SplitSeq(dir, "/") {
+			parent = tree.folder(parent, segment, folderNode)
+		}
+	}
+	tree.add(parent, name)
 }
 
 // Prefer a contiguous fragment, then try the letters in order. Like the

@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"vela/internal/application"
 	"vela/internal/domain"
 )
 
@@ -52,7 +53,7 @@ func (g *Executor) ReadFile(ctx context.Context, root, source string, file domai
 		}
 		var err error
 		if mode == "local" && file.Status != "D" {
-			file.Old, err = g.readBlob(ctx, root, revision+":"+file.Path)
+			file.Old, err = g.readFileInRevision(ctx, root, revision, file.Path)
 		} else if mode == "before" && file.Status != "A" {
 			file.Old, err = g.readBlob(ctx, root, revision+"^1:"+oldPath)
 		}
@@ -61,6 +62,9 @@ func (g *Executor) ReadFile(ctx context.Context, root, source string, file domai
 		}
 		file.New, err = readWorkingFile(root, file.Path)
 		if errors.Is(err, os.ErrNotExist) {
+			if mode == "local" && file.Status == "" {
+				file.Status = "D"
+			}
 			err = nil
 		}
 		return file, err
@@ -107,6 +111,26 @@ func (g *Executor) ReadFile(ctx context.Context, root, source string, file domai
 		file.New, err = g.readBlob(ctx, root, after)
 	}
 	return file, err
+}
+
+func (g *Executor) readFileInRevision(ctx context.Context, root, revision, path string) (string, error) {
+	out, err := g.read(ctx, root, "--literal-pathspecs", "ls-tree", "--full-tree", "-z", revision, "--", path)
+	if err != nil {
+		return "", err
+	}
+	if out == "" {
+		return "", application.ErrFileNotInRevision
+	}
+	record, ok := strings.CutSuffix(out, "\x00")
+	header, name, separated := strings.Cut(record, "\t")
+	fields := strings.Fields(header)
+	if !ok || !separated || name != path || len(fields) != 3 || !validObjectID(fields[2]) {
+		return "", errors.New("invalid target revision file record")
+	}
+	if fields[1] != "blob" {
+		return "", errors.New("target revision entry is not a file")
+	}
+	return g.readBlob(ctx, root, fields[2])
 }
 
 func validGitPath(path string) bool {

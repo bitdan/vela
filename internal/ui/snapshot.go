@@ -40,7 +40,9 @@ func (a *Workspace) SessionSnapshot() application.WorkspaceSnapshot {
 		}
 		for _, tab := range r.tabs {
 			if tab.comparison != nil {
-				repo.Tabs = append(repo.Tabs, application.TabSnapshot{Source: tab.id, Pinned: tab.pinned, Comparison: comparisonSnapshot(tab.comparison)})
+				if tab.comparison.mode == "committed" {
+					repo.Tabs = append(repo.Tabs, application.TabSnapshot{Source: tab.id, Pinned: tab.pinned, Comparison: comparisonSnapshot(tab.comparison)})
+				}
 				continue
 			}
 			saved := application.TabSnapshot{Source: tab.source, Path: tab.path, Code: tab.code != nil, Pinned: tab.pinned}
@@ -81,7 +83,7 @@ func (a *Workspace) SessionSnapshot() application.WorkspaceSnapshot {
 				repo.Tabs = append(repo.Tabs, pending)
 			}
 		}
-		if len(r.tabs) > 0 {
+		if len(r.tabs) > 0 && (r.tabs[r.active].comparison == nil || r.tabs[r.active].comparison.mode == "committed") {
 			repo.ActiveTab = r.tabs[r.active].id
 		}
 		if r.pendingActiveTab != "" {

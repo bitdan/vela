@@ -123,11 +123,11 @@ func TestWorkspaceScreenshots(t *testing.T) {
 		if err := tt.Click("Current branch"); err != nil {
 			t.Fatal(err)
 		}
-		if len(tt.Menu()) == 0 {
-			t.Fatal("missing branch dropdown")
+		if _, ok := tt.Find("Current Branch Popup"); !ok {
+			t.Fatal("missing searchable branch popup")
 		}
 		writeScreenshot(t, tt, filepath.Join(dir, name+"-current-branch-open.png"))
-		tt.CloseMenu()
+		tt.Key(0, native.KeyEscape)
 		if err := tt.Click("feature/native-ui"); err != nil {
 			t.Fatal(err)
 		}

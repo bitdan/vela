@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"vela/internal/application"
 	"vela/internal/domain"
@@ -37,6 +39,7 @@ func (a *Workspace) chooseRepository() {
 }
 
 func (a *Workspace) loadRepository(directory string, refresh bool) {
+	a.refPicker = nil
 	a.shelfGroupDialog = nil
 	a.clearInlineBlame()
 	a.closeIdleHunkDialog()
@@ -190,29 +193,61 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 		}
 	case compareLocal:
 		source = "local:" + source
+	case compareBranch:
+		source = "local:" + target.refOID
+		file = domain.File{Path: file.Path}
 	case compareBefore:
 		source = "before:" + source
 	}
 	a.repo().mergeActive = ""
 	stopRead(&a.repositoryFileRead)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	request := &readRequest{cancel: cancel}
 	a.repositoryFileRead = request
+	var comparison *branchComparisonDialog
+	if target.tabID != "" && domain.ComparisonWorktreeVersion(source) != "" {
+		comparison = a.comparisonTarget(target)
+		if comparison != nil {
+			comparison.diffRequest = request
+		}
+	}
 	a.status = "Loading " + file.Path + "…"
 	readSource := source
 	if id == openRevision {
 		readSource = "revision:" + source
 	}
 	a.readFileSource(ctx, root, readSource, file, func(resolved domain.File, err error) {
-		if a.repositoryFileRead != request {
+		currentComparison := comparison == nil || comparison.diffRequest == request
+		if comparison != nil && currentComparison {
+			comparison.diffRequest = nil
+		}
+		if a.repositoryFileRead != request || a.Model.Active().Repository.Root != root {
 			return
 		}
+		if err == nil {
+			err = ctx.Err()
+		}
 		stopRead(&a.repositoryFileRead)
+		if comparison != nil {
+			r := a.repo()
+			if !currentComparison || !a.comparisonAlive(comparison) || !comparison.ready ||
+				comparison.comparison.Source() != source || r.preview != nil || r.tabs[r.active].id != target.tabID {
+				return
+			}
+		}
 		if err != nil {
+			if id == compareBranch && errors.Is(err, application.ErrFileNotInRevision) {
+				a.record(fileRefMissingMessage(target.source, file.Path))
+				return
+			}
 			a.record("Could not read file · " + err.Error())
 			return
 		}
-		if id == openDiff || id == previewDiff || id == compareLocal || id == compareBefore {
+		if id == compareBranch && resolved.Path != file.Path {
+			a.record("Could not compare file · Unexpected path in revision response")
+			return
+		}
+		if id == openDiff || id == previewDiff || id == compareLocal || id == compareBefore || id == compareBranch {
 			resolved.Old = strings.ReplaceAll(resolved.Old, "\r\n", "\n")
 			resolved.New = strings.ReplaceAll(resolved.New, "\r\n", "\n")
 		}
@@ -235,6 +270,9 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 			a.activate(previousID)
 		case openDiff:
 			a.openDiff(source, resolved)
+		case compareBranch:
+			a.openFileRefDiff(source, target.source, resolved)
+			return
 		default:
 			entry := diffTab(source, resolved)
 			r := a.repo()

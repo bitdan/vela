@@ -124,6 +124,7 @@ var extraCommands = map[commandID]string{
 	toggleConsole: "Console", showLog: "Log", showSettings: "Settings",
 	refreshLog: "Refresh", openShelf: "Shelf", openProject: "Project", showCommit: "Commit",
 	branchDiff:     "Show Diff with Working Tree",
+	compareBranch:  "Compare with Branch or Tag…",
 	openRightSplit: "Open in Right Split", refreshChanges: "Refresh", previewFileCommit: "Commit File…",
 	moveRight: "Split and Move Right", moveDown: "Split and Move Down", closeSplit: "Close Split", openBranches: "Branches…",
 	manageRemotes: "Manage Remotes…", openRemoteRepository: "Open Repository in Browser", copyRemoteRepository: "Copy Repository URL",
@@ -151,8 +152,8 @@ var deferredCommands = map[commandID]string{
 
 	addIgnore: "Add to .gitignore",
 	addToVCS:  "Add to VCS", deleteFile: "Delete…", compareRevision: "Compare with Revision…",
-	compareBranch: "Compare with Branch or Tag…", historySelection: "Show History for Selection…",
-	mergeBranch: "Merge…", rebaseBranch: "Rebase…", stashChanges: "Stash Changes…", unstashChanges: "Unstash Changes…",
+	historySelection: "Show History for Selection…",
+	mergeBranch:      "Merge…", rebaseBranch: "Rebase…", stashChanges: "Stash Changes…", unstashChanges: "Unstash Changes…",
 	cloneRepo: "Clone…", deleteBranch: "Delete Branch…",
 	updateProject: "Update Project…", showWorktrees: "Worktrees…",
 	showPullRequests: "Pull Requests…", showMergeRequests: "Merge Requests…",
@@ -363,7 +364,7 @@ func (a *Workspace) editorGitMenu(m *ui.Menu, t commandTarget) {
 	a.menu(m, addIgnore, t)
 	m.Separator()
 	a.menuGroup(m, t, previewDiff, compareRevision)
-	a.branchCompareMenu(m, t)
+	a.menu(m, compareBranch, t)
 	a.menuGroup(m, t, fileHistory, showBlame, toggleInlineBlame, inlineCommitDetails, historySelection)
 	a.menuNamed(m, openRevision, t, "Show Current Revision", "")
 	a.menu(m, rollback, t)
@@ -375,28 +376,6 @@ func (a *Workspace) editorGitMenu(m *ui.Menu, t commandTarget) {
 	a.menuGroup(m, t, newBranch, newTag, resetRevision)
 	m.Separator()
 	a.menuGroup(m, t, shelve, openShelf, manageRemotes, cloneRepo)
-}
-
-func (a *Workspace) branchCompareMenu(m *ui.Menu, t commandTarget) {
-	history := a.Model.Active().Repository.History
-	m.Submenu(commandLabel(compareBranch), func(sub *ui.Menu) {
-		added := false
-		for i, entry := range history {
-			if len(entry.Refs) == 0 {
-				continue
-			}
-			if file, ok := matchFile(entry.Files, t.file.Path); ok {
-				for _, ref := range entry.Refs {
-					label := displayBranch(ref)
-					a.menuNamed(sub, compareLocal, commandTarget{index: i, source: label, file: file}, label, "")
-					added = true
-				}
-			}
-		}
-		if !added {
-			sub.Item("No mock revisions for this file").Disabled(true)
-		}
-	})
 }
 
 func (a *Workspace) shelfMenu(m *ui.Menu, t commandTarget) {
@@ -414,12 +393,20 @@ func (a *Workspace) shelfMenu(m *ui.Menu, t commandTarget) {
 }
 
 func (a *Workspace) branchMenu(m *ui.Menu, name string) {
-	t := commandTarget{source: name}
+	a.branchRefMenu(m, commandTarget{source: name})
+}
+
+func (a *Workspace) branchRefMenu(m *ui.Menu, t commandTarget) {
+	name := t.source
 	repo := a.Model.Active().Repository
 	currentName := repo.CurrentBranch
-	current := name == currentName
+	current := isCurrentComparisonRef(repo, name)
 	group := repoBranchGroup(repo, name)
 	tag, remote := group == "Tags", group == "Remote"
+	missing := func() {
+		m.Separator()
+		a.menuNamed(m, missingBranchCommits, t, "Show commits in '"+displayBranch(name)+"' that are missing in '"+currentName+"'", "")
+	}
 	if !current {
 		a.menu(m, checkoutBranch, t)
 	}
@@ -431,13 +418,8 @@ func (a *Workspace) branchMenu(m *ui.Menu, name string) {
 		}
 	}
 	m.Separator()
-	if !current {
-		a.menuNamed(m, compareCurrentBranch, t, "Compare with '"+currentName+"'", "")
-	}
+	a.menuNamed(m, compareCurrentBranch, t, "Compare with '"+currentName+"'", "")
 	a.menu(m, branchDiff, t)
-	if !current {
-		a.menuNamed(m, missingBranchCommits, t, "Show commits in '"+displayBranch(name)+"' that are missing in '"+currentName+"'", "")
-	}
 	a.menuNamed(m, newWorktree, t, "New Worktree from '"+displayBranch(name)+"'…", "")
 	if !current {
 		m.Separator()
@@ -447,6 +429,7 @@ func (a *Workspace) branchMenu(m *ui.Menu, name string) {
 		}
 	}
 	if tag {
+		missing()
 		return
 	}
 	m.Separator()
@@ -468,6 +451,7 @@ func (a *Workspace) branchMenu(m *ui.Menu, name string) {
 	if !current {
 		a.menu(m, deleteBranch, t)
 	}
+	missing()
 }
 
 func (a *Workspace) logMenu(m *ui.Menu, index int, entry domain.Commit) {

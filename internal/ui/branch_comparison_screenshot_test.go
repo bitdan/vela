@@ -40,6 +40,7 @@ func TestProductionComparisonScreenshots(t *testing.T) {
 		a.Layout.Dark = theme == "dark"
 		a.Layout.Appearance.FollowSystem = false
 		r.Refs = map[string]string{"refs/heads/topic": strings.Repeat("c", 40)}
+		r.WorktreeVersion = strings.Repeat("f", 64)
 		a.Model.Active().Repository = r
 		a.ReadRepositoryFile = func(context.Context, string, string, domain.File, func(domain.File, error)) {}
 		a.ReadRepositoryRevisionTree = func(context.Context, string, string, string, func(domain.RevisionTree, error)) {}
@@ -65,7 +66,7 @@ func TestProductionComparisonScreenshots(t *testing.T) {
 				result := domain.RevisionComparison{Left: r.Refs["refs/heads/topic"], Right: r.Head}
 				if mode == "working" {
 					result.Right = ""
-					result.WorktreeVersion = strings.Repeat("f", 64)
+					result.WorktreeVersion = r.WorktreeVersion
 				}
 				if scene != "empty" {
 					result.Files = []domain.File{{Path: "internal/ui/branch_comparison.go", OldPath: "internal/ui/branch_diff.go", Status: "R"}, {Path: "README.md", Status: "M"}, {Path: "旧文件.txt", Status: "D"}, {Path: "new file.go", Status: "A"}}

@@ -1,6 +1,9 @@
 package ui
 
 func comparisonTabTitle(s *branchComparisonDialog) string {
+	if s.mode == "working" {
+		return "Changes Between " + displayBranch(s.label) + " and Current Working Tree"
+	}
 	return "Compare: " + s.label + " and " + s.rightLabel
 }
 
@@ -39,6 +42,7 @@ func (a *Workspace) comparisonAlive(s *branchComparisonDialog) bool {
 }
 
 func stopComparisonReads(s *branchComparisonDialog) {
+	stopRead(&s.diffRequest)
 	if s.request != nil {
 		stopRead(&s.request)
 		s.message = "Query cancelled. Reload to retry."

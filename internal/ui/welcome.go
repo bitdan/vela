@@ -80,6 +80,7 @@ func (a *Workspace) exitDemo() {
 }
 
 func (a *Workspace) selectRepository(index int) {
+	a.refPicker = nil
 	a.shelfGroupDialog = nil
 	a.clearInlineBlame()
 	a.closeIdleHunkDialog()

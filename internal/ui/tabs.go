@@ -105,7 +105,7 @@ func (a *Workspace) tabDisabled(id commandID, t commandTarget) string {
 	switch id {
 	case splitRight, splitDown, moveRight, moveDown:
 		if !t.preview && r.tabs[index].comparison != nil {
-			return "Branch comparison already contains independent split panes"
+			return "Branch comparison tabs stay in the main editor"
 		}
 		return ""
 	case pinTab:
