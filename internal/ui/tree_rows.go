@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -130,6 +131,28 @@ type folderOutline struct {
 	ui.OutlineState[string]
 	seen          ui.Selection[string]
 	defaultClosed bool
+	changes       changeTreeCache
+}
+
+type changeTreeCache struct {
+	repoName string
+	group    commandID
+	files    []domain.File
+	tree     folderTree
+	byPath   map[string]domain.File
+}
+
+func (cache *changeTreeCache) get(repo domain.Repository, files []domain.File, group commandID) (folderTree, map[string]domain.File) {
+	if group == groupModule {
+		*cache = changeTreeCache{}
+		return changeTree(repo, files, group)
+	}
+	if cache.byPath != nil && cache.repoName == repo.Name && cache.group == group && slices.Equal(cache.files, files) {
+		return cache.tree, cache.byPath
+	}
+	tree, byPath := changeTree(repo, files, group)
+	*cache = changeTreeCache{repoName: repo.Name, group: group, files: slices.Clone(files), tree: tree, byPath: byPath}
+	return tree, byPath
 }
 
 func (s *folderOutline) resetOpen(expanded bool) {

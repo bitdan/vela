@@ -25,6 +25,7 @@ type tab struct {
 	id, title, path, context, source string
 	code                             *editor.State
 	diff                             *editor.DiffState
+	diffHunks                        diffHunkCount
 	file                             domain.File
 	pinned                           bool
 	document                         *editorDocument

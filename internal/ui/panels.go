@@ -70,7 +70,13 @@ func (a *Workspace) fileList(c *ui.Context, p tokens, title, source, empty strin
 		}
 	}
 	repo := a.Model.Active().Repository
-	tree, byPath := changeTree(repo, files, groupMode)
+	var tree folderTree
+	var byPath map[string]domain.File
+	if working {
+		tree, byPath = outline.changes.get(repo, files, groupMode)
+	} else {
+		tree, byPath = changeTree(repo, files, groupMode)
+	}
 	outline.prepare(c, p, tree)
 	locating := working && r.locateSelected && a.selectedChange().source == source
 	if locating {
