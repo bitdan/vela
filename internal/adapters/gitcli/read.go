@@ -25,30 +25,24 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var repo domain.Repository
-	root, err := g.read(ctx, directory, "rev-parse", "--show-toplevel")
+	root, gitDir, commonDir, err := g.readRepositoryPaths(ctx, directory)
 	if err != nil {
 		return repo, err
 	}
-	repo.Root = filepath.Clean(strings.TrimSuffix(root, "\n"))
+	repo.Root, repo.GitDir, repo.CommonDir = root, gitDir, commonDir
 	repo.Name = filepath.Base(repo.Root)
-	index, err := g.readCheckout(ctx, &repo)
+	if err := g.readHead(ctx, &repo); err != nil {
+		return repo, err
+	}
+	files, err := g.readRepositoryFiles(ctx, repo.Root)
 	if err != nil {
 		return repo, err
 	}
-	gitDir, err := g.gitDirectory(ctx, repo.Root)
-	if err != nil {
-		return repo, err
-	}
-	repo.GitDir = gitDir
+	repo.IndexVersion = indexVersion(files.index)
 	repo.Bisect, err = g.readBisect(ctx, repo.Root, gitDir)
 	if err != nil {
 		return repo, err
 	}
-	common, err := g.read(ctx, repo.Root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return repo, err
-	}
-	repo.CommonDir = filepath.Clean(strings.TrimSuffix(common, "\n"))
 	repo.Worktrees, repo.WorktreesVersion, err = g.readWorktrees(ctx, repo.Root)
 	if err != nil {
 		return repo, err
@@ -65,7 +59,7 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 	if err != nil {
 		return repo, err
 	}
-	repo.Conflicts = conflictsFromIndex(index)
+	repo.Conflicts = conflictsFromIndex(files.index)
 	repo.Stashes, repo.StashVersion, err = g.readStashes(ctx, repo.Root)
 	if err != nil {
 		return repo, err
@@ -74,7 +68,7 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 	if err != nil {
 		return repo, err
 	}
-	repo.WorktreeVersion, err = g.worktreeVersion(ctx, repo.Root)
+	repo.WorktreeVersion, err = g.worktreeVersionWithPaths(ctx, repo.Root, files.paths)
 	if err != nil {
 		return repo, err
 	}
@@ -91,87 +85,24 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 			repo.ProjectDirectories = append(repo.ProjectDirectories, strings.TrimSuffix(directory, "/"))
 		}
 	}
-	workingPaths := filesByPath(repo.Working)
-	for _, conflict := range repo.Conflicts {
-		if _, found := workingPaths[conflict.Path]; !found {
-			repo.Working = append(repo.Working, domain.File{Path: conflict.Path, Status: "U"})
-		}
-	}
-	paths, err := g.read(ctx, repo.Root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
-	if err != nil {
-		return repo, err
-	}
-	deleted, err := g.read(ctx, repo.Root, "ls-files", "-z", "--deleted", "--deduplicate")
-	if err != nil {
-		return repo, err
-	}
-	seen := make(map[string]bool)
-	for _, file := range nulFields(deleted) {
-		seen[file] = true
-	}
-	statuses := make(map[string]string)
-	for _, file := range append(append([]domain.File(nil), repo.Staged...), repo.Working...) {
-		statuses[file.Path] = file.Status
-	}
-	for _, file := range nulFields(paths) {
-		if file != "" && !seen[file] {
-			repo.Project = append(repo.Project, domain.File{Path: file, Status: statuses[file]})
-			seen[file] = true
-		}
-	}
-	refOutput, err := g.read(ctx, repo.Root, "for-each-ref", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objecttype)%00%(*objecttype)", "refs/heads", "refs/remotes", "refs/tags")
-	if err != nil {
-		return repo, err
-	}
-	refs := make(map[string][]string)
-	repo.RemoteBranches = make(map[string]bool)
-	repo.Refs = make(map[string]string)
-	repo.Upstreams = make(map[string]domain.Upstream)
-	for _, row := range strings.Split(strings.TrimSuffix(refOutput, "\n"), "\n") {
-		fields := strings.Split(row, "\x00")
-		if len(fields) == 8 && fields[3] != "" && strings.HasPrefix(fields[0], "refs/remotes/") {
-			if repo.RemoteSymrefs == nil {
-				repo.RemoteSymrefs = make(map[string]string)
+	if len(repo.Conflicts) > 0 {
+		workingPaths := filesByPath(repo.Working)
+		for _, conflict := range repo.Conflicts {
+			if _, found := workingPaths[conflict.Path]; !found {
+				repo.Working = append(repo.Working, domain.File{Path: conflict.Path, Status: "U"})
 			}
-			repo.RemoteSymrefs[fields[0]] = fields[3]
-		}
-		if len(fields) != 8 || fields[3] != "" {
-			continue
-		}
-		name, hash := fields[0], fields[1]
-		repo.Refs[name] = hash
-		switch {
-		case strings.HasPrefix(name, "refs/heads/"):
-			name = strings.TrimPrefix(name, "refs/heads/")
-			if fields[4] != "" && strings.HasPrefix(fields[5], "refs/heads/") {
-				repo.Upstreams[name] = domain.Upstream{Remote: fields[4], Branch: strings.TrimPrefix(fields[5], "refs/heads/")}
-			}
-		case strings.HasPrefix(name, "refs/remotes/"):
-			name = strings.TrimPrefix(name, "refs/remotes/")
-			if repo.Refs["refs/heads/"+name] != "" {
-				name = fields[0]
-			}
-			repo.RemoteBranches[name] = true
-		}
-		if fields[2] != "" {
-			hash = fields[2]
-		}
-		repo.Branches = append(repo.Branches, name)
-		refs[hash] = append(refs[hash], name)
-		if fields[6] == "commit" || fields[7] == "commit" {
-			repo.LogSnapshot.Tips = append(repo.LogSnapshot.Tips, hash)
 		}
 	}
-	remoteConfig, repoVersion, err := g.readRemoteConfig(ctx, repo.Root)
+	repo.Project = files.project(repo.Staged, repo.Working)
+	includeUpstreams, err := g.readRefConfig(ctx, &repo)
 	if err != nil {
 		return repo, err
 	}
-	repo.RemoteVersion = repoVersion
-	repo.RemoteManagementVersion, err = g.remoteManagementVersion(ctx, repo.Root)
+	listing, err := g.readRefListing(ctx, repo.Root, includeUpstreams)
 	if err != nil {
 		return repo, err
 	}
-	repo.Remotes = parseRemoteURLs(remoteConfig)
+	parseRefListing(&repo, listing)
 	if repo.Head != "" {
 		repo.LogSnapshot.Tips = append(repo.LogSnapshot.Tips, repo.Head)
 		header, err := g.read(ctx, repo.Root, "show", "-s", "--format=format:%P%x00%B", "--encoding=UTF-8",
@@ -182,12 +113,11 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 		parents, message, _ := strings.Cut(header, "\x00")
 		repo.HeadMessage, repo.HeadIsRoot = message, parents == ""
 		if repo.CurrentBranch == "Detached HEAD" {
-			refs[repo.Head] = append(refs[repo.Head], repo.CurrentBranch)
+			repo.LogSnapshot.Refs[repo.Head] = append(repo.LogSnapshot.Refs[repo.Head], repo.CurrentBranch)
 		}
 	}
 	slices.Sort(repo.LogSnapshot.Tips)
 	repo.LogSnapshot.Tips = slices.Compact(repo.LogSnapshot.Tips)
-	repo.LogSnapshot.Refs = refs
 	repo.LogSnapshot.Boundary, err = commitLogBoundary(repo.CommonDir)
 	if err != nil {
 		return repo, err
@@ -199,6 +129,31 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 	page, err := g.ReadCommitLog(ctx, repo.Root, repo.LogSnapshot, 0, commitLogPageSize)
 	repo.History, repo.LogHasMore = page.Commits, page.HasMore
 	return repo, err
+}
+
+func (g *Executor) readRepositoryPaths(ctx context.Context, directory string) (root, gitDir, commonDir string, err error) {
+	paths, err := g.read(ctx, directory, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", "", "", err
+	}
+	fields := strings.Split(strings.TrimSuffix(paths, "\n"), "\n")
+	if len(fields) == 3 && fields[0] != "" && fields[1] != "" && fields[2] != "" {
+		return filepath.Clean(fields[0]), fields[1], filepath.Clean(fields[2]), nil
+	}
+	root, err = g.read(ctx, directory, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", "", "", err
+	}
+	root = filepath.Clean(strings.TrimSuffix(root, "\n"))
+	gitDir, err = g.gitDirectory(ctx, root)
+	if err != nil {
+		return "", "", "", err
+	}
+	commonDir, err = g.read(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", "", "", err
+	}
+	return root, gitDir, filepath.Clean(strings.TrimSuffix(commonDir, "\n")), nil
 }
 
 func (g *Executor) readStatus(ctx context.Context, root string) (staged, working []domain.File, err error) {

@@ -18,6 +18,7 @@ const (
 	benchmarkHunkPath    = "0000-hunks.txt"
 	benchmarkLargePath   = "large.txt"
 	benchmarkLargeBytes  = 100_000_000
+	benchmarkTrackedRefs = 300
 )
 
 func benchmarkGit(b *testing.B, git *Executor, ctx context.Context, root, input string, args ...string) string {
@@ -118,6 +119,30 @@ func benchmarkRefs(stream *strings.Builder) {
 			fmt.Fprintf(stream, "reset %s-%04d\nfrom :%d\n\n", group.prefix, index, index%history+1)
 		}
 	}
+}
+
+func configureBenchmarkRefUpstreams(b *testing.B, root string) {
+	b.Helper()
+	path := filepath.Join(root, ".git", "config")
+	config, err := os.ReadFile(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var settings strings.Builder
+	settings.Write(config)
+	settings.WriteString("\n[remote \"origin\"]\n\turl = https://example.test/benchmark.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
+	for index := range benchmarkTrackedRefs {
+		number := index * 5
+		fmt.Fprintf(&settings, "[branch \"local-%04d\"]\n\tremote = origin\n\tmerge = refs/heads/remote-%04d\n", number, number)
+	}
+	if err := os.WriteFile(path, []byte(settings.String()), 0600); err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		if err := os.WriteFile(path, config, 0600); err != nil {
+			b.Error(err)
+		}
+	})
 }
 
 func benchmarkLargeText(stream *strings.Builder) {

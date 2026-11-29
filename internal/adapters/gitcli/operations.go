@@ -2,7 +2,6 @@ package gitcli
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/url"
@@ -334,11 +333,11 @@ func (g *Executor) fetchBranches(ctx context.Context, root, remote, branch strin
 }
 
 func (g *Executor) readRemoteConfig(ctx context.Context, root string) (string, string, error) {
-	out, err := g.run(ctx, root, "config", "--null", "--get-regexp", "^remote\\..*\\.(url|pushurl|fetch|mirror)$")
+	out, err := g.run(ctx, root, "config", "--null", "--get-regexp", remoteTransportConfigPattern)
 	if err != nil && (out.exitCode != 1 || ctx.Err() != nil) {
 		return "", "", err
 	}
-	return out.stdout, fmt.Sprintf("%x", sha256.Sum256([]byte(out.stdout))), nil
+	return out.stdout, remoteConfigVersion(out.stdout), nil
 }
 
 func (g *Executor) verifyRemote(ctx context.Context, repo domain.Repository, remote string, push bool) error {
