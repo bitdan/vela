@@ -10,6 +10,24 @@ Windows 使用 PowerShell 7，安装 Go 1.27.3 或更新版本，并确保 Git �
 go run ./cmd/vela
 ```
 
+## 构建
+
+构建工具是 MyGo 自带的 `mygo` 命令行，版本跟随 `go.mod` 锁定的 MyGo，不需要单独安装。项目配置在 [mygo.json](mygo.json)。
+
+开发模式启动（开启 MyGo inspector）：
+
+```powershell
+go run github.com/egoist/mygo/cmd/mygo dev
+```
+
+构建正式版：
+
+```powershell
+go run github.com/egoist/mygo/cmd/mygo build
+```
+
+开发构建放在 `.mygo/`，`mygo dev` 会监视源码变化并自动重新构建。产物输出到 `dist/<平台>-<架构>/`，Windows 上是 `vela.exe` 和 `vela-setup-<版本>-amd64.exe` 安装包。正式版带 production 标志，并去掉了 inspector；Windows 版本不弹控制台窗口，所以排查启动错误请用 `go run ./cmd/vela`。用 `-o <目录>` 可以改输出目录。
+
 ## 文档
 
 - [当前能力、待办与验证状态](docs/current.md)
