@@ -179,12 +179,17 @@ func benchmarkStatusRefresh(b *testing.B, git *Executor, root string, want int) 
 
 func benchmarkRefListing(b *testing.B, git *Executor, root string) {
 	b.Helper()
+	repo := domain.Repository{Root: root}
+	ctx, cancel := context.WithTimeout(b.Context(), 30*time.Second)
+	includeUpstreams, err := git.readRefConfig(ctx, &repo)
+	cancel()
+	if err != nil {
+		b.Fatal(err)
+	}
 	var refs string
 	for b.Loop() {
 		ctx, cancel := context.WithTimeout(b.Context(), 30*time.Second)
-		output, err := git.read(ctx, root, "for-each-ref", "--sort=refname",
-			"--format=%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objecttype)%00%(*objecttype)",
-			"refs/heads", "refs/remotes", "refs/tags")
+		output, err := git.readRefListing(ctx, root, includeUpstreams)
 		cancel()
 		if err != nil {
 			b.Fatal(err)

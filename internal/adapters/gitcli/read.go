@@ -94,59 +94,15 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 		}
 	}
 	repo.Project = files.project(repo.Staged, repo.Working)
-	refOutput, err := g.read(ctx, repo.Root, "for-each-ref", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objecttype)%00%(*objecttype)", "refs/heads", "refs/remotes", "refs/tags")
+	includeUpstreams, err := g.readRefConfig(ctx, &repo)
 	if err != nil {
 		return repo, err
 	}
-	refs := make(map[string][]string)
-	repo.RemoteBranches = make(map[string]bool)
-	repo.Refs = make(map[string]string)
-	repo.Upstreams = make(map[string]domain.Upstream)
-	for _, row := range strings.Split(strings.TrimSuffix(refOutput, "\n"), "\n") {
-		fields := strings.Split(row, "\x00")
-		if len(fields) == 8 && fields[3] != "" && strings.HasPrefix(fields[0], "refs/remotes/") {
-			if repo.RemoteSymrefs == nil {
-				repo.RemoteSymrefs = make(map[string]string)
-			}
-			repo.RemoteSymrefs[fields[0]] = fields[3]
-		}
-		if len(fields) != 8 || fields[3] != "" {
-			continue
-		}
-		name, hash := fields[0], fields[1]
-		repo.Refs[name] = hash
-		switch {
-		case strings.HasPrefix(name, "refs/heads/"):
-			name = strings.TrimPrefix(name, "refs/heads/")
-			if fields[4] != "" && strings.HasPrefix(fields[5], "refs/heads/") {
-				repo.Upstreams[name] = domain.Upstream{Remote: fields[4], Branch: strings.TrimPrefix(fields[5], "refs/heads/")}
-			}
-		case strings.HasPrefix(name, "refs/remotes/"):
-			name = strings.TrimPrefix(name, "refs/remotes/")
-			if repo.Refs["refs/heads/"+name] != "" {
-				name = fields[0]
-			}
-			repo.RemoteBranches[name] = true
-		}
-		if fields[2] != "" {
-			hash = fields[2]
-		}
-		repo.Branches = append(repo.Branches, name)
-		refs[hash] = append(refs[hash], name)
-		if fields[6] == "commit" || fields[7] == "commit" {
-			repo.LogSnapshot.Tips = append(repo.LogSnapshot.Tips, hash)
-		}
-	}
-	remoteConfig, repoVersion, err := g.readRemoteConfig(ctx, repo.Root)
+	refOutput, err := g.readRefListing(ctx, repo.Root, includeUpstreams)
 	if err != nil {
 		return repo, err
 	}
-	repo.RemoteVersion = repoVersion
-	repo.RemoteManagementVersion, err = g.remoteManagementVersion(ctx, repo.Root)
-	if err != nil {
-		return repo, err
-	}
-	repo.Remotes = parseRemoteURLs(remoteConfig)
+	parseRefListing(&repo, refOutput, includeUpstreams)
 	if repo.Head != "" {
 		repo.LogSnapshot.Tips = append(repo.LogSnapshot.Tips, repo.Head)
 		header, err := g.read(ctx, repo.Root, "show", "-s", "--format=format:%P%x00%B", "--encoding=UTF-8",
@@ -157,12 +113,11 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 		parents, message, _ := strings.Cut(header, "\x00")
 		repo.HeadMessage, repo.HeadIsRoot = message, parents == ""
 		if repo.CurrentBranch == "Detached HEAD" {
-			refs[repo.Head] = append(refs[repo.Head], repo.CurrentBranch)
+			repo.LogSnapshot.Refs[repo.Head] = append(repo.LogSnapshot.Refs[repo.Head], repo.CurrentBranch)
 		}
 	}
 	slices.Sort(repo.LogSnapshot.Tips)
 	repo.LogSnapshot.Tips = slices.Compact(repo.LogSnapshot.Tips)
-	repo.LogSnapshot.Refs = refs
 	repo.LogSnapshot.Boundary, err = commitLogBoundary(repo.CommonDir)
 	if err != nil {
 		return repo, err

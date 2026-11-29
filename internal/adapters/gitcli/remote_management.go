@@ -2,9 +2,7 @@ package gitcli
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -134,9 +132,9 @@ func (g *Executor) manageRemote(ctx context.Context, repo domain.Repository, op 
 // Include scope and origin as well as every remote setting and branch tracking
 // setting: git remote remove may delete more than the transport URL/refspec.
 func (g *Executor) remoteManagementVersion(ctx context.Context, root string) (string, error) {
-	out, err := g.run(ctx, root, "config", "--null", "--show-scope", "--show-origin", "--get-regexp", `^(remote\..*|branch\..*)$`)
+	out, err := g.run(ctx, root, "config", "--null", "--show-scope", "--show-origin", "--get-regexp", remoteManagementConfigPattern)
 	if err != nil && (out.exitCode != 1 || ctx.Err() != nil) {
 		return "", err
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(out.stdout))), nil
+	return remoteConfigVersion(out.stdout), nil
 }
