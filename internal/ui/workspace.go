@@ -651,6 +651,15 @@ func (a *Workspace) statusBar(c *ui.Context, p tokens) {
 				ui.Text(c, title).FontSize(p.textSize(smallText)).SingleLine().Ellipsis("…")
 			}).OnClick(func() { a.run(showCommit, commandTarget{}) })
 		}
+		if !s.Repository.Rebase.Editing() && len(s.Repository.Conflicts) > 0 && (len(s.Repository.MergeHeads) > 0 || s.Repository.Rebase.Active()) && (a.Layout.HideCommit || r.toolPage != commandLabel(showCommit)) {
+			title, label := "Merge stopped due to conflicts", "Show Merge conflict controls"
+			if s.Repository.Rebase.Active() {
+				title, label = "Rebase stopped due to conflicts", "Show Rebase conflict controls"
+			}
+			ui.ButtonBase(c.Key("operation-conflict-status")).Height(statusHeight-2).MaxWidth(420).Padding(0, gap).Center().Label(label).Tooltip(title).Children(func() {
+				ui.Text(c, title).FontSize(p.textSize(smallText)).SingleLine().Ellipsis("…")
+			}).OnClick(func() { a.run(showCommit, commandTarget{}) })
+		}
 		ui.ButtonBase(c.Key("task-center")).Height(statusHeight-2).Padding(0, gap).Center().Label("Task Center").Children(func() {
 			ui.Text(c, fmt.Sprintf("Tasks (%d)", a.Tasks.ActiveCount())).FontSize(p.textSize(smallText))
 		}).OnClick(func() { a.run(showTasks, commandTarget{}) })

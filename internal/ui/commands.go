@@ -132,8 +132,11 @@ var commands = map[commandID]string{
 	commitAndPush: "Commit and Push…", stageChanges: "Stage Changes", unstageChanges: "Unstage Changes",
 	continueMerge: "Continue Merge", abortMerge: "Abort Merge", acceptCurrent: "Accept Current", acceptIncoming: "Accept Incoming", markResolved: "Mark Resolved",
 	continueRebase: "Continue Rebase", skipRebase: "Skip Commit", abortRebase: "Abort Rebase",
-	splitRebaseCommit: "Split Commit",
-	continueSequence:  "Continue Operation", skipSequence: "Skip Current Commit", abortSequence: "Abort Operation",
+	splitRebaseCommit:        "Split Commit",
+	confirmInteractiveRebase: "Start Rebasing", cancelInteractiveRebase: "Cancel Rebase", refreshInteractiveRebase: "Refresh Rebase Preview",
+	moveRebaseUp: "Move Rebase Commit Up", moveRebaseDown: "Move Rebase Commit Down", resetRebasePlan: "Reset Rebase Plan",
+	rebasePick: "Pick", rebaseEdit: "Stop to Edit", rebaseReword: "Reword", rebaseSquash: "Squash", rebaseFixup: "Fixup", rebaseDrop: "Drop",
+	continueSequence: "Continue Operation", skipSequence: "Skip Current Commit", abortSequence: "Abort Operation",
 	openMergeEditor: "Resolve in Merge Editor", previousConflict: "Previous Conflict", nextConflict: "Next Conflict",
 	applyCurrentBlock: "Apply Current Block", applyIncomingBlock: "Apply Incoming Block", saveMergeResult: "Apply Changes",
 	closeMergeEditor: "Close Merge Editor",
@@ -161,7 +164,7 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	if isInteractiveRebaseCommand(id) {
 		return a.interactiveRebaseDisabled(id, target)
 	}
-	if a.interactiveRebase != nil && id != selectRepo && id != cancelGitTask {
+	if a.interactiveRebase != nil && id != selectRepo && id != cancelGitTask && id != copyHash {
 		return "Finish or close Interactive Rebase first"
 	}
 	if a.squash != nil && id != selectRepo && id != cancelGitTask {
@@ -543,6 +546,11 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.requestSourceReload(target)
 		return
 	case openMergeEditor:
+		if _, ok := findMergeConflict(a.Model.Active().Repository, target.file.Path); ok {
+			a.Model.Active().Working = target.file.Path
+			a.repo().commitSource = "working"
+			a.repo().locateSelected = true
+		}
 		a.loadMergeEditor(target.file.Path)
 		return
 	case previousConflict, nextConflict, applyCurrentBlock, applyIncomingBlock, saveMergeResult, closeMergeEditor:

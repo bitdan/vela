@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	native "github.com/egoist/mygo/ui"
 	"vela/internal/domain"
 )
 
@@ -46,16 +45,14 @@ func TestInteractiveRebaseEditScreenshots(t *testing.T) {
 					t.Fatalf("unexpected operation: %+v", op)
 				}
 			}
-			click("Rebase action " + ids[0])
-			tester.Key(0, native.KeyDown)
-			tester.Key(0, native.KeyDown)
-			tester.Key(0, native.KeyEnter)
+			click("Rebase commit " + ids[0])
+			click("Stop to Edit")
 			if a.interactiveRebase.entries[0].Action != "Edit" {
 				t.Fatal("keyboard did not select Edit")
 			}
 			click("Rewrite this final sequence and its affected descendants")
-			exportSessionScreenshot(t, tester, "interactive-rebase-edit-"+theme)
-			click("Run Interactive Rebase")
+			exportSessionScreenshot(t, tester, "f5-rebase-dialog-edit-"+theme)
+			click("Start Rebasing")
 			if !tester.HasText("Rebase stopped for editing at aaaaaaaa first") {
 				t.Fatal("missing Edit stop banner")
 			}
@@ -64,7 +61,7 @@ func TestInteractiveRebaseEditScreenshots(t *testing.T) {
 					t.Fatalf("%s is absent or disabled during Edit: %+v; Split reason: %q", label, item, a.disabledFor(splitRebaseCommit, commandTarget{}))
 				}
 			}
-			exportSessionScreenshot(t, tester, "rebase-stopped-for-edit-"+theme)
+			exportSessionScreenshot(t, tester, "f5-rebase-edit-stop-"+theme)
 			a.run(toggleCommit, commandTarget{})
 			tester.Frame()
 			click("Show Rebase Edit controls")

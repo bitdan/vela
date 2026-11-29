@@ -397,6 +397,14 @@ func (a *Workspace) repositoryOperationView(c *ui.Context, p tokens) {
 			Label(s.label + " dialog").Column().Children(func() {
 			heading(c, p, s.label, repo.Name)
 			ui.Column(c).FillWidth().Padding(inset).Gap(gap).Children(func() {
+				if op.Kind == domain.StartMerge {
+					source := s.mergeSource
+					if source != chooseMergeSource {
+						source = displayBranch(source)
+					}
+					ui.Text(c, "Source: "+source).FillWidth()
+					ui.Text(c, "Target: "+repo.CurrentBranch+" ("+repo.Head[:min(7, len(repo.Head))]+")").FillWidth()
+				}
 				ui.Text(c, s.detail).FillWidth().TextColor(p.theme.TextMuted)
 				a.stashFields(c, s, busy)
 				a.updateFields(c, p, s, busy)
@@ -421,7 +429,10 @@ func (a *Workspace) repositoryOperationView(c *ui.Context, p tokens) {
 							options = append(options, ref)
 						}
 					}
-					ui.Select(c, &s.mergeSource, options).Label("Merge source").Disabled(busy)
+					selector := ui.Select(c, &s.mergeSource, options).Label("Merge source").Disabled(busy)
+					if op.Kind == domain.StartMerge && s.mergeSource == chooseMergeSource {
+						selector.AutoFocus()
+					}
 				}
 				if len(s.mainlines) > 0 {
 					ui.Text(c, "Mainline parent")

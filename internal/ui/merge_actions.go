@@ -25,7 +25,7 @@ func (s *repositoryOperationDialog) configureMerge(repo domain.Repository, id co
 	switch id {
 	case mergeBranch:
 		s.label = "Merge"
-		s.detail = "Merge the selected source into " + repo.CurrentBranch + "."
+		s.detail = "Merge the selected source into the target branch. The source and target are revalidated before Git starts."
 		s.op.Kind = domain.StartMerge
 		s.mergeSource = target.source
 		if s.mergeSource == "" {
@@ -125,6 +125,9 @@ func (a *Workspace) mergeControls(c *ui.Context, p tokens) {
 		actions = []commandID{splitRebaseCommit, continueRebase, abortRebase}
 	} else if repo.Rebase.Active() {
 		title = "Rebasing " + repo.Rebase.Branch
+		if len(repo.Conflicts) > 0 {
+			title = "Rebase stopped due to conflicts"
+		}
 		actions = []commandID{continueRebase, skipRebase, abortRebase}
 	} else if repo.Sequencer.Active() {
 		title = sequenceTitle(repo.Sequencer) + " in progress"
@@ -142,6 +145,20 @@ func (a *Workspace) mergeControls(c *ui.Context, p tokens) {
 		}
 		ui.Text(c, title).FillWidth().Bold()
 		ui.Row(c).Gap(gap).Wrap().Children(func() {
+			if len(repo.Conflicts) > 0 && (len(repo.MergeHeads) > 0 || repo.Rebase.Active()) {
+				target := commandTarget{source: "working", file: domain.File{Path: repo.Conflicts[0].Path, Status: "U"}}
+				reason := a.disabledFor(openMergeEditor, target)
+				for _, conflict := range repo.Conflicts {
+					candidate := commandTarget{source: "working", file: domain.File{Path: conflict.Path, Status: "U"}}
+					if candidateReason := a.disabledFor(openMergeEditor, candidate); candidateReason == "" {
+						target, reason = candidate, ""
+						break
+					}
+				}
+				ui.Button(c.Key("resolve-conflicts"), "Resolve Conflicts").Height(controlHeight).Label("Resolve Conflicts").Disabled(reason != "").Tooltip(reason).OnClick(func() {
+					a.run(openMergeEditor, target)
+				})
+			}
 			for _, id := range actions {
 				a.button(c, id, sequenceActionLabel(repo, id))
 			}

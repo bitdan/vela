@@ -23,6 +23,10 @@ const (
 	commitPanelVerticalInset, commitMessageHeight            = 4, 66
 	comparisonDirectionHeight, comparisonGraphWidth          = 20, 36
 	comparisonPaneSplit                                      = 70
+	rebaseDialogWidth, rebaseDialogHeight                    = 1000, 550
+	rebaseDialogRowHeight, rebaseRewordHeight                = 22, 110
+	rebaseDialogSplit, rebaseDetailsSplit                    = 50, 67
+	rebaseDialogActionWidth, rebaseDialogHashWidth           = 58, 58
 )
 
 type tokens struct {
