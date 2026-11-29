@@ -1,0 +1,4 @@
+{
+  "name": "vela",
+  "main": "./cmd/vela"
+}
