@@ -246,7 +246,7 @@ func TestWorkspaceScreenshots(t *testing.T) {
 	}
 }
 
-func writeScreenshot(t *testing.T, tt *native.Tester, path string) {
+func writeScreenshot(t testing.TB, tt *native.Tester, path string) {
 	t.Helper()
 	f, err := os.Create(path)
 	if err != nil {
