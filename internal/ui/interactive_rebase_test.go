@@ -20,8 +20,8 @@ func interactiveRebaseUIFixture(t *testing.T, theme string) (*Workspace, *native
 	repo.Working, repo.Staged = nil, nil
 	repo.History = []domain.Commit{
 		{Hash: ids[2], Subject: "descendant"},
-		{Hash: ids[1], Subject: "second"},
-		{Hash: ids[0], Subject: "first"},
+		{Hash: ids[1], Subject: "second", Body: "second body", Author: "Second Author", AuthorEmail: "second@example.com", Files: []domain.File{{Path: "second.go", Status: "M"}}},
+		{Hash: ids[0], Subject: "first", Body: "first body", Author: "First Author", Files: []domain.File{{Path: "first.go", Status: "A"}}},
 		{Hash: ids[3], Subject: "base"},
 	}
 	workspace.Model.Switch(workspace.installRepository(repo))
@@ -33,7 +33,8 @@ func interactiveRebaseUIFixture(t *testing.T, theme string) (*Workspace, *native
 		}
 		done(domain.CommitRewritePreview{
 			Version: "interactive-rebase:v1", Selected: []string{ids[1], ids[0]}, Replay: []string{ids[2]},
-			RebaseCommits: []domain.InteractiveRebaseCommit{{Commit: ids[0], Message: "first\n"}, {Commit: ids[1], Message: "second\n"}},
+			RebaseCommits:  []domain.InteractiveRebaseCommit{{Commit: ids[0], Message: "first\n"}, {Commit: ids[1], Message: "second\n"}},
+			RebaseMessages: map[string]string{ids[2]: "descendant\n"},
 		}, nil)
 	}
 	workspace.OperateRepository = func(context.Context, domain.Repository, domain.RepositoryOperation, func(domain.Repository, error, error)) {
@@ -64,10 +65,13 @@ func TestInteractiveRebaseNativeKeyboardActionsAndConfirmation(t *testing.T) {
 			workspace.OperateRepository = func(_ context.Context, _ domain.Repository, op domain.RepositoryOperation, done func(domain.Repository, error, error)) {
 				operation, finish = op, done
 			}
-			if !tester.HasText("Final sequence · 2 selected commits · 1 affected descendants replayed afterward") || !tester.HasText("Pick "+ids[2]) {
+			if !tester.HasText("Oldest first · 2 selected commits · 1 affected descendants replayed afterward") || !tester.HasText("descendant") {
 				t.Fatal("confirmation does not show affected descendants")
 			}
-			if err := tester.Click("Pick " + ids[0] + " first"); err != nil {
+			if button, ok := tester.Access("Start Rebasing"); !ok || !button.Disabled {
+				t.Fatal("Start Rebasing did not require confirmation")
+			}
+			if err := tester.Click("Rebase commit " + ids[0]); err != nil {
 				t.Fatal(err)
 			}
 			tester.Key(native.Alt, native.KeyDown)
@@ -75,24 +79,31 @@ func TestInteractiveRebaseNativeKeyboardActionsAndConfirmation(t *testing.T) {
 			if dialog.entries[0].Commit != ids[1] || dialog.entries[1].Commit != ids[0] || dialog.selected != 1 {
 				t.Fatalf("Alt+Down did not reorder: %+v", dialog.entries)
 			}
-			if err := tester.Click("Rebase action " + ids[1]); err != nil {
+			tester.Key(native.Alt, native.KeyUp)
+			if err := tester.Click("Move Rebase Commit Down"); err != nil {
 				t.Fatal(err)
 			}
-			tester.Key(0, native.KeyDown)
-			tester.Key(0, native.KeyEnter)
-			if dialog.entries[0].Action != "Reword" {
-				t.Fatalf("action selector did not choose Reword: %+v", dialog.entries[0])
-			}
-			if err := tester.Click("Reword message " + ids[1]); err != nil {
+			if err := tester.Click("Rebase commit " + ids[1]); err != nil {
 				t.Fatal(err)
+			}
+			if !tester.HasText("second body") || !tester.HasText("second.go") {
+				t.Fatal("selected commit details or changed files are missing")
+			}
+			if err := tester.Click("Reword"); err != nil {
+				t.Fatal(err)
+			}
+			if dialog.entries[0].Action != "Reword" || !tester.Focused("Reword message "+ids[1]) {
+				t.Fatalf("Reword did not focus the selected message: %+v", dialog.entries[0])
 			}
 			tester.Key(native.Ctrl, native.KeyA)
 			tester.Type("new message 中文")
+			exportSessionScreenshot(t, tester, "f5-rebase-dialog-reword-"+theme)
+			tester.Key(native.Ctrl, native.KeyEnter)
 			if err := tester.Click("Rewrite this final sequence and its affected descendants"); err != nil {
 				t.Fatal(err)
 			}
-			exportSessionScreenshot(t, tester, "interactive-rebase-"+theme)
-			if err := tester.Click("Run Interactive Rebase"); err != nil {
+			exportSessionScreenshot(t, tester, "f5-rebase-dialog-"+theme)
+			if err := tester.Click("Start Rebasing"); err != nil {
 				t.Fatal(err)
 			}
 			if finish == nil || operation.Kind != domain.InteractiveRebase || !operation.ConfirmRewrite || operation.RebaseVersion != "interactive-rebase:v1" {
@@ -113,7 +124,7 @@ func TestInteractiveRebaseNativeKeyboardActionsAndConfirmation(t *testing.T) {
 func TestInteractiveRebaseDisabledReasonsAndCancel(t *testing.T) {
 	workspace, tester, _, ids := interactiveRebaseUIFixture(t, "dark")
 	dialog := workspace.interactiveRebase
-	if err := tester.Click("Pick " + ids[0] + " first"); err != nil {
+	if err := tester.Click("Rebase commit " + ids[0]); err != nil {
 		t.Fatal(err)
 	}
 	if reason := workspace.disabledFor(moveRebaseUp, commandTarget{}); !strings.Contains(reason, "edge") {
@@ -139,11 +150,31 @@ func TestInteractiveRebaseDisabledReasonsAndCancel(t *testing.T) {
 	if reason := workspace.disabledFor(confirmInteractiveRebase, commandTarget{}); !strings.Contains(reason, "Repository changed") {
 		t.Fatalf("missing stale repository reason: %q", reason)
 	}
+	tester.Frame()
+	if button, ok := tester.Access("Start Rebasing"); !ok || !button.Disabled {
+		t.Fatal("stale preview did not disable Start Rebasing")
+	}
+	dialog.modified = true
 	if err := tester.Click("Cancel"); err != nil {
 		t.Fatal(err)
 	}
+	if workspace.interactiveRebase == nil || !tester.HasText("Discard changes and cancel rebase?") {
+		t.Fatal("modified Cancel did not request confirmation")
+	}
+	if err := tester.Click("Continue Rebasing"); err != nil {
+		t.Fatal(err)
+	}
+	if workspace.interactiveRebase == nil {
+		t.Fatal("Continue Rebasing closed the edited plan")
+	}
+	if err := tester.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click("Discard"); err != nil {
+		t.Fatal(err)
+	}
 	if workspace.interactiveRebase != nil {
-		t.Fatal("Cancel left the dialog open")
+		t.Fatal("Discard left the dialog open")
 	}
 	workspace.Model.Active().Repository.Head = ids[2]
 	workspace.Layout.VersionControl.Git.ProtectedBranches = "feature"
@@ -154,6 +185,35 @@ func TestInteractiveRebaseDisabledReasonsAndCancel(t *testing.T) {
 	workspace.Model.Active().Repository.Working = []domain.File{{Path: "dirty.txt", Status: "M"}}
 	if reason := workspace.disabledFor(rebaseFrom, commandTarget{source: ids[0]}); !strings.Contains(reason, "clean tracked") {
 		t.Fatalf("missing dirty worktree reason: %q", reason)
+	}
+}
+
+func TestInteractiveRebaseToolbarReset(t *testing.T) {
+	workspace, tester, _, ids := interactiveRebaseUIFixture(t, "dark")
+	if err := tester.Click("Rebase commit " + ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click("Stop to Edit"); err != nil {
+		t.Fatal(err)
+	}
+	dialog := workspace.interactiveRebase
+	if !dialog.modified || dialog.entries[0].Action != "Edit" || dialog.ack {
+		t.Fatal("toolbar Edit did not modify the unconfirmed plan")
+	}
+	if err := tester.Click("Reset"); err != nil {
+		t.Fatal(err)
+	}
+	if dialog.modified || dialog.entries[0].Action != "Pick" {
+		t.Fatal("Reset did not restore the original plan")
+	}
+	if _, ok := tester.Access("Reset"); ok {
+		t.Fatal("Reset remained visible for the original plan")
+	}
+	if err := tester.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	if workspace.interactiveRebase != nil {
+		t.Fatal("unmodified Cancel opened a discard prompt")
 	}
 }
 

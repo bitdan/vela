@@ -74,13 +74,17 @@ func TestRealBranchComparisonNativeAndLateCallback(t *testing.T) {
 		t.Fatal("comparison tab did not reopen")
 	}
 	a.run(branchDiff, commandTarget{source: "topic"})
+	working := a.repo().tabs[a.repo().active].comparison
+	if working == nil || working == comparison || working.mode != "working" {
+		t.Fatal("working comparison did not open a distinct tab")
+	}
 	late := done
 	a.run(selectRepo, commandTarget{index: 0})
 	if readContext.Err() == nil || a.branchComparison != nil {
 		t.Fatal("navigation did not cancel comparison")
 	}
 	late(domain.RevisionComparison{Left: r.Head}, nil)
-	if a.Model.Index != 0 || a.branchComparison != nil {
+	if a.Model.Index != 0 || a.branchComparison != nil || working.ready || working.request != nil {
 		t.Fatal("late comparison changed repository")
 	}
 }

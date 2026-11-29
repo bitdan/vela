@@ -14,6 +14,8 @@ const MaxImportedPatchHunks = 10000
 
 type RepositoryPatchImporter interface {
 	PreviewImportedPatch(context.Context, domain.Repository, string, string) (domain.ImportedPatch, error)
+	// ApplyImportedPatch returns *domain.ImportedPatchConflicts when Git
+	// completed the three-way write and left unmerged Index entries.
 	ApplyImportedPatch(context.Context, domain.Repository, domain.ImportedPatch) error
 }
 

@@ -107,7 +107,7 @@ func TestCommitFormAndAmendConfirmation(t *testing.T) {
 		t.Fatalf("Keep policy removed an empty list: %+v", s.Changelists)
 	}
 	first := s.Repository.Head
-	click("Amend last commit")
+	click("Amend")
 	if s := a.Model.Active(); !s.Amend || strings.TrimSpace(s.Message) != "Initial commit" {
 		t.Fatal("amend did not load the current commit message")
 	}

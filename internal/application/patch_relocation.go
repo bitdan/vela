@@ -75,5 +75,6 @@ func RelocateParsedImportedPatch(doc domain.ImportedPatch, strip int, directory 
 	}
 	doc.Paths, doc.Modes, doc.Strip, doc.Directory = paths, modes, strip, directory
 	doc.Version = ""
+	doc.ThreeWayReview = nil
 	return doc, nil
 }

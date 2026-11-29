@@ -70,15 +70,16 @@ func (g *Executor) ReviewImportedPatch(ctx context.Context, repo domain.Reposito
 	if err != nil {
 		return doc, err
 	}
-	doc.Target, doc.Reverse = input.Target, input.Reverse
+	doc.Target, doc.Reverse, doc.ThreeWay = input.Target, input.Reverse, input.ThreeWay
 	g.write.Lock()
 	defer g.write.Unlock()
-	doc.Version, err = g.importedPatchVersion(ctx, repo, doc)
+	var state importedPatchState
+	state, err = g.importedPatchVersion(ctx, repo, doc)
 	if err == nil {
-		err = g.checkImportedPatch(ctx, repo.Root, doc)
-	}
-	if err != nil {
-		doc.Version = ""
+		doc.ThreeWayReview, err = g.reviewImportedPatchTarget(ctx, repo, doc, state, true)
+		if err == nil {
+			doc.Version = state.version
+		}
 	}
 	return doc, err
 }
@@ -105,53 +106,60 @@ func (g *Executor) checkImportedPatch(ctx context.Context, root string, doc doma
 	return nil
 }
 
-func (g *Executor) importedPatchVersion(ctx context.Context, repo domain.Repository, doc domain.ImportedPatch) (string, error) {
+type importedPatchState struct {
+	version, index string
+	workingDiffers bool
+}
+
+func (g *Executor) importedPatchVersion(ctx context.Context, repo domain.Repository, doc domain.ImportedPatch) (importedPatchState, error) {
+	var state importedPatchState
 	if doc.Target != "Working tree" && doc.Target != "Index only" {
-		return "", errors.New("choose Working tree or Index only")
+		return state, errors.New("choose Working tree or Index only")
 	}
 	_, index, err := g.verifyCheckout(ctx, repo)
 	if err != nil {
-		return "", err
+		return state, err
 	}
 	gitDir, err := g.gitDirectory(ctx, repo.Root)
 	if err != nil {
-		return "", err
+		return state, err
 	}
 	common, err := g.read(ctx, repo.Root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		return "", err
+		return state, err
 	}
 	commonDir := filepath.Clean(strings.TrimSuffix(common, "\n"))
 	if gitDir != repo.GitDir || commonDir != repo.CommonDir {
-		return "", errors.New("repository metadata location changed; refresh before importing")
+		return state, errors.New("repository metadata location changed; refresh before importing")
 	}
 	var metadata []os.FileInfo
 	for _, dir := range []string{gitDir, commonDir} {
 		info, err := os.Stat(dir)
 		if err != nil {
-			return "", err
+			return state, err
 		}
 		metadata = append(metadata, info)
 	}
 	if err = g.checkCommitState(ctx, repo.Root, index); err != nil {
-		return "", err
+		return state, err
 	}
 	if err = g.rejectHiddenIndexFlags(ctx, repo.Root); err != nil {
-		return "", err
+		return state, err
 	}
 	if err = g.verifyWorktree(ctx, repo); err != nil {
-		return "", err
+		return state, err
 	}
 	hash := sha256.New()
 	fmt.Fprintf(hash, "%s\x00%s\x00%s\x00%s\x00%s\x00%s", repo.Root, repo.Head, repo.IndexVersion, repo.WorktreeVersion, doc.Target, doc.Text)
-	fmt.Fprintf(hash, "\x00reverse=%t\x00strip=%d\x00directory=%s", doc.Reverse, doc.Strip, doc.Directory)
-	if err := g.fingerprintImportedPaths(ctx, repo, doc, index, metadata, hash); err != nil {
-		return "", err
+	fmt.Fprintf(hash, "\x00reverse=%t\x00strip=%d\x00directory=%s\x00three-way=%t", doc.Reverse, doc.Strip, doc.Directory, doc.ThreeWay)
+	if err := g.fingerprintImportedPaths(ctx, repo, doc, index, metadata, hash, &state.workingDiffers); err != nil {
+		return state, err
 	}
 	if _, _, err = g.verifyCheckout(ctx, repo); err != nil {
-		return "", err
+		return state, err
 	}
-	return fmt.Sprintf("%x", hash.Sum(nil)), ctx.Err()
+	state.version, state.index = fmt.Sprintf("%x", hash.Sum(nil)), index
+	return state, ctx.Err()
 }
 
 func (g *Executor) ApplyImportedPatch(ctx context.Context, repo domain.Repository, preview domain.ImportedPatch) error {
@@ -163,28 +171,29 @@ func (g *Executor) ApplyImportedPatch(ctx context.Context, repo domain.Repositor
 	if err != nil {
 		return err
 	}
-	doc.Target, doc.Reverse = preview.Target, preview.Reverse
-	verify := func() error {
-		version, err := g.importedPatchVersion(ctx, repo, doc)
-		if err != nil {
-			return err
+	doc.Target, doc.Reverse, doc.ThreeWay = preview.Target, preview.Reverse, preview.ThreeWay
+	verify := func() (importedPatchState, error) {
+		state, err := g.importedPatchVersion(ctx, repo, doc)
+		if err == nil && (preview.Version == "" || state.version != preview.Version) {
+			err = errors.New("patch target changed; reopen the import preview")
 		}
-		if preview.Version == "" || version != preview.Version {
-			return errors.New("patch target changed; reopen the import preview")
-		}
-		return nil
+		return state, err
 	}
-	if err = verify(); err != nil {
+	state, err := verify()
+	if err != nil {
 		return err
 	}
-	if err = g.checkImportedPatch(ctx, repo.Root, doc); err != nil {
+	if _, err = g.reviewImportedPatchTarget(ctx, repo, doc, state, false); err != nil {
 		return err
 	}
-	if err = verify(); err != nil {
+	if _, err = verify(); err != nil {
 		return err
 	}
 	if err = ctx.Err(); err != nil {
 		return err
+	}
+	if doc.ThreeWay {
+		return g.applyImportedPatchThreeWay(ctx, repo, doc)
 	}
 	out, err := g.runInput(ctx, repo.Root, doc.Text, append(importedPatchArgs(doc), "-")...)
 	if err != nil {

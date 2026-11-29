@@ -67,11 +67,24 @@ type repoView struct {
 	graphRows                                         []graphRow
 	graphWidth                                        float32
 	logScroll                                         bool
-	logAuthor, logRef, logPath                        string
+	logBranches                                       []string
+	logUsers                                          []domain.CommitLogUser
+	logPaths                                          []string
 	logHistoryPath                                    string
 	logDate                                           logDateRange
 	datePicker                                        logDatePicker
-	logPathsOpen, logSearchFocus, logHideRoot         bool
+	logSearchFocus, logHideRoot                       bool
+	logSelector                                       *logValueSelector
+	logPathEditor                                     *logPathEditorState
+	logPathChooser                                    *logPathChooserState
+	logFavorites                                      map[string]bool
+	logRecentBranches                                 [][]string
+	logRecentUsers                                    [][]domain.CommitLogUser
+	logRecentPaths                                    [][]string
+	logFilterData                                     domain.CommitLogFilterData
+	logFilterDataLoaded                               bool
+	logFilterDataMessage                              string
+	logFilterDataRead                                 *readRequest
 	logTopo, logFirstParent, logNoMerges              bool
 	logView                                           logViewOptions
 	logFilePaths                                      []string
@@ -91,6 +104,7 @@ type repoView struct {
 	workingChosen, stagedChosen                       ui.Selection[string]
 	workingIndex, stagedIndex, branchIndex, fileIndex int
 	logQuery, branchQuery                             string
+	logText                                           mainLogTextSearch
 	branchSearchFocus                                 bool
 	branchResultIndex                                 int
 	filteredLog                                       []int
@@ -117,6 +131,7 @@ type Workspace struct {
 	RefreshRepository               func(context.Context, domain.Repository, func(domain.Repository, error))
 	CheckRepositoryRemote           func(context.Context, domain.Repository, application.BackgroundRemotePolicy, func(application.BackgroundRemoteResult, error))
 	branchComparison                *branchComparisonDialog
+	refPicker                       *refPickerState
 	ReadRepositoryComparison        func(context.Context, domain.Repository, string, string, func(domain.RevisionComparison, error))
 	ReadRepositoryComparisonCommits func(context.Context, string, domain.RevisionComparison, int, int, func(domain.CommitLogPage, error))
 	ReadRepositoryComparisonChanges func(context.Context, string, domain.RevisionComparison, []string, func([]domain.ComparisonChangeGroup, error))
@@ -186,6 +201,7 @@ type Workspace struct {
 	PickRepositoryDirectory         func(func(string, error))
 	ReadRepository                  func(context.Context, string, func(domain.Repository, error))
 	ReadRepositoryLog               func(context.Context, string, domain.CommitLogSnapshot, int, int, func(domain.CommitLogPage, error))
+	ReadRepositoryLogFilters        func(context.Context, string, domain.CommitLogSnapshot, func(domain.CommitLogFilterData, error))
 	ReadRepositoryFile              func(context.Context, string, string, domain.File, func(domain.File, error))
 	ReadRepositoryBlame             func(context.Context, string, string, string, func(domain.BlameDocument, error))
 	ReadRepositoryPatch             func(context.Context, domain.Repository, string, string, func(domain.PatchDocument, error))
@@ -248,17 +264,16 @@ func newRepoView(repo domain.Repository, layout application.Layout) repoView {
 // scroll/focus state, selections or editor buffers when another page arrives.
 func (r *repoView) rebuildCommitLog(repo domain.Repository) {
 	history := repo.History
-	r.children = make([][]int, len(history))
+	r.children = logChildren(history)
 	r.graphRows = buildGraph(history)
-	r.graphWidth = graphWidth
+	r.graphWidth = logGraphWidth(history)
 	r.logFirstParentRows = firstParentRows(history, repo.CurrentBranch)
 	r.logAuthors, r.logRefs, r.logFilePaths = nil, nil, nil
 	r.filteredLog, r.lastQuery = nil, ""
 	paths := make(map[string]bool)
 	authors := make(map[string]bool)
 	refs := make(map[string]bool)
-	for child, commit := range history {
-		r.graphWidth = max(r.graphWidth, float32(graphStart+min(commit.Lane, lastGraphLane)*graphStep+graphStart))
+	for _, commit := range history {
 		if commit.Author != "" && !authors[commit.Author] {
 			authors[commit.Author] = true
 			r.logAuthors = append(r.logAuthors, commit.Author)
@@ -274,9 +289,6 @@ func (r *repoView) rebuildCommitLog(repo domain.Repository) {
 				refs[ref] = true
 				r.logRefs = append(r.logRefs, ref)
 			}
-		}
-		for _, parent := range commit.Parents {
-			r.children[parent] = append(r.children[parent], child)
 		}
 	}
 }
@@ -303,7 +315,7 @@ func (a *Workspace) View(c *ui.Context) {
 	if !c.WindowActive() {
 		a.shiftTaps = shiftGesture{}
 	}
-	ui.Column(c).Fill().Background(p.editor).TabStop(false).AutoFocus().
+	window := ui.Column(c).Fill().Background(p.editor).TabStop(false).AutoFocus().
 		ObserveInput(a.observeSearchShortcut).Children(func() {
 		a.toolbar(c, p)
 		divider(c, p)
@@ -331,11 +343,16 @@ func (a *Workspace) View(c *ui.Context) {
 		divider(c, p)
 		a.statusBar(c, p)
 	})
+	if a.Layout.HideGit || a.tasksOpen || a.repo().consoleOpen {
+		a.repo().logText.compactOpen = false
+		a.observeLogTextFocus(window, false)
+	}
 	if a.pending != nil {
 		action := a.pending
 		a.pending = nil
 		action()
 	}
+	a.fileRefPicker(c, p)
 	if a.clipboard != nil {
 		value := *a.clipboard
 		notice := a.clipboardNotice
@@ -521,9 +538,7 @@ func (a *Workspace) toolbar(c *ui.Context, p tokens) {
 				ui.Text(c, "Demo Mode").TextColor(p.theme.TextMuted)
 			}
 			if !a.welcomeActive() {
-				flatToolMenu(c, p, "Current branch", s.Repository.CurrentBranch, branchIcon, func(m *ui.Menu) {
-					a.branchMenu(m, s.Repository.CurrentBranch)
-				})
+				a.currentBranchPicker(c, p, s.Repository.CurrentBranch)
 			}
 		}
 		ui.Box(c).Grow(1).FillHeight().DragWindow()
@@ -629,6 +644,21 @@ func (a *Workspace) statusBar(c *ui.Context, p tokens) {
 			ui.Text(c, "Waiting for second key: "+a.chord.first.String()+" · Esc to cancel").Label("Shortcut chord waiting").FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted).Grow(1).SingleLine().Ellipsis("…")
 		} else {
 			ui.Text(c, a.status).FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted).Grow(1).SingleLine().Ellipsis("…")
+		}
+		if s.Repository.Rebase.Editing() && (a.Layout.HideCommit || r.toolPage != commandLabel(showCommit)) {
+			title := rebaseEditStopTitle(s.Repository.Rebase)
+			ui.ButtonBase(c.Key("rebase-edit-status")).Height(statusHeight-2).MaxWidth(420).Padding(0, gap).Center().Label("Show Rebase Edit controls").Tooltip(title).Children(func() {
+				ui.Text(c, title).FontSize(p.textSize(smallText)).SingleLine().Ellipsis("…")
+			}).OnClick(func() { a.run(showCommit, commandTarget{}) })
+		}
+		if !s.Repository.Rebase.Editing() && len(s.Repository.Conflicts) > 0 && (len(s.Repository.MergeHeads) > 0 || s.Repository.Rebase.Active()) && (a.Layout.HideCommit || r.toolPage != commandLabel(showCommit)) {
+			title, label := "Merge stopped due to conflicts", "Show Merge conflict controls"
+			if s.Repository.Rebase.Active() {
+				title, label = "Rebase stopped due to conflicts", "Show Rebase conflict controls"
+			}
+			ui.ButtonBase(c.Key("operation-conflict-status")).Height(statusHeight-2).MaxWidth(420).Padding(0, gap).Center().Label(label).Tooltip(title).Children(func() {
+				ui.Text(c, title).FontSize(p.textSize(smallText)).SingleLine().Ellipsis("…")
+			}).OnClick(func() { a.run(showCommit, commandTarget{}) })
 		}
 		ui.ButtonBase(c.Key("task-center")).Height(statusHeight-2).Padding(0, gap).Center().Label("Task Center").Children(func() {
 			ui.Text(c, fmt.Sprintf("Tasks (%d)", a.Tasks.ActiveCount())).FontSize(p.textSize(smallText))

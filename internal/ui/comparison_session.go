@@ -87,7 +87,7 @@ func comparisonSplit(value, fallback float32) float32 {
 }
 
 func (a *Workspace) prepareComparisonSideRestore(side *comparisonSide, value application.ComparisonSideSnapshot) {
-	side.split, side.detailSplit = comparisonSplit(value.Split, 64), comparisonSplit(value.DetailSplit, 55)
+	side.split, side.detailSplit = comparisonSplit(value.Split, comparisonPaneSplit), comparisonSplit(value.DetailSplit, comparisonPaneSplit)
 	side.draft = value.Draft
 	side.restore = &value
 	side.closedGroups = slices.Clone(value.ClosedGroups)

@@ -53,6 +53,9 @@ func (g *Executor) updateTrackedBranch(ctx context.Context, repo domain.Reposito
 	if err = g.verifyUpdateMetadata(ctx, repo); err != nil {
 		return result, err
 	}
+	if err = g.guardRebaseEditOperation(ctx, current, op); err != nil {
+		return result, err
+	}
 	onCurrent := op.Branch == current.CurrentBranch
 	if !onCurrent && op.UpdateMethod != "Fast-forward" {
 		return result, errors.New("non-current branches support fast-forward Update only")

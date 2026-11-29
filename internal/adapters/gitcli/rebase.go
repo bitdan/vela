@@ -44,18 +44,22 @@ func rebaseAt(gitDir string) (domain.RebaseState, error) {
 		return state, errors.New("invalid rebase metadata")
 	}
 	state.Branch = strings.TrimPrefix(state.Branch, "refs/heads/")
-	return state, nil
+	err := readRebaseEdit(dir, &state)
+	return state, err
 }
 
 func (g *Executor) verifyRebase(ctx context.Context, repo domain.Repository) error {
 	if repo.CurrentBranch != "Detached HEAD" {
 		return ErrStaleIndex
 	}
-	gitDir, err := g.gitDirectory(ctx, repo.Root)
+	dir, err := g.gitDirectory(ctx, repo.Root)
 	if err != nil {
 		return err
 	}
-	state, err := rebaseAt(gitDir)
+	if repo.GitDir != "" && dir != repo.GitDir {
+		return ErrStaleIndex
+	}
+	state, err := rebaseAt(dir)
 	if err != nil {
 		return err
 	}
@@ -106,8 +110,33 @@ func (g *Executor) rebase(ctx context.Context, repo domain.Repository, index str
 	if err := g.verifyRebase(ctx, repo); err != nil {
 		return err
 	}
+	if op.Kind == domain.SplitRebaseCommit {
+		return g.splitRebaseCommit(ctx, repo)
+	}
+	if repo.Rebase.Editing() && op.Kind == domain.SkipRebase {
+		return errors.New("Continue or abort the stopped Edit step")
+	}
+	if op.Kind == domain.AbortRebase && repo.Rebase.Editing() {
+		return g.abortRebaseEdit(ctx, repo)
+	}
 	if err := g.protectWorktreePaths(ctx, repo.Root, repo.Rebase.Original, repo.Rebase.Onto); err != nil {
 		return err
+	}
+	if repo.Rebase.Editing() {
+		if _, _, err := g.verifyCheckout(ctx, repo); err != nil {
+			return err
+		}
+		if err := g.verifyRebase(ctx, repo); err != nil {
+			return err
+		}
+		if op.Kind == domain.ContinueRebase {
+			if err := g.rejectHiddenIndexFlags(ctx, repo.Root); err != nil {
+				return err
+			}
+			if err := g.requireCleanTrackedFor(ctx, repo.Root, domain.RebaseEditContinueReason); err != nil {
+				return err
+			}
+		}
 	}
 	switch op.Kind {
 	case domain.ContinueRebase:
@@ -118,7 +147,7 @@ func (g *Executor) rebase(ctx context.Context, repo domain.Repository, index str
 		if err != nil {
 			return err
 		}
-		planPath := filepath.Join(gitDir, "rebase-merge", "vela-interactive-rebase.json")
+		planPath := filepath.Join(gitDir, "rebase-merge", rebasePlanFile)
 		if _, err := os.Lstat(planPath); err == nil {
 			return g.runInteractiveRebaseRecovery(ctx, repo.Root, planPath)
 		} else if !errors.Is(err, os.ErrNotExist) {

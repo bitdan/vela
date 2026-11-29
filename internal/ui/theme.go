@@ -11,6 +11,27 @@ const (
 	graphWidth, graphStart, graphStep, graphStroke, graphDot = 46, 8, 13, 1.3, 3.2
 	smallText, normalText                                    = 12, 13
 	emptyEditorText                                          = 16
+	logToolbarHeight, logActionSize, logToolbarGap           = 26, 22, 3
+	logSearchMinWidth, logFilterPopupWidth                   = 150, 250
+	logFilterValueWidth, logSearchContentInset               = 70, 1
+	logToolbarIconSize, logToolbarRadius, logDividerHeight   = 15, 5, 16
+	logSearchNarrowWidth, logSearchPadding                   = 96, 4
+	logFilterSelectorWidth, logFilterChoiceListHeight        = 300, 176
+	logFilterEditorHeight                                    = 90
+	logPathChooserWidth, logPathChooserHeight                = 420, 320
+	fileRefPickerWidth, fileRefPickerHeight                  = 350, 400
+	branchPopupWidth, branchPopupHeight                      = 375, 312
+	logAuthorWidth, logDateWidth, logHashWidth, logRefWidth  = 84, 112, 64, 110
+	commitPanelVerticalInset, commitMessageHeight            = 4, 66
+	comparisonDirectionHeight, comparisonGraphWidth          = 20, 36
+	comparisonPaneSplit                                      = 70
+	rebaseDialogWidth, rebaseDialogHeight                    = 1000, 550
+	rebaseDialogRowHeight, rebaseRewordHeight                = 22, 110
+	rebaseDialogSplit, rebaseDetailsSplit                    = 50, 67
+	rebaseDialogActionWidth, rebaseDialogHashWidth           = 58, 58
+	patchDialogWidth, patchDialogHeight                      = 900, 700
+	patchDialogTargetWidth, patchDialogStripWidth            = 140, 56
+	patchMappingPopupWidth, patchDialogReviewSplit           = 360, 62
 )
 
 type tokens struct {
@@ -19,6 +40,7 @@ type tokens struct {
 	chrome, panel, editor, stripe native.Color
 	graph                         [3]native.Color
 	selectionLine, favorite       native.Color
+	branchSearchMatch             native.Color
 	settingsSelection             native.Color
 	settingsControlTrack          native.Color
 	settingsControlSelected       native.Color
@@ -46,6 +68,7 @@ func design(dark bool) tokens {
 		p.settingsControlTrack, p.settingsControlSelected = native.Hex("#35383E"), native.Hex("#4A505A")
 		p.treeRepository, p.treeModule = native.Hex("#69AC83"), native.Hex("#87A8FF")
 		p.selectionLine, p.favorite = native.Hex("#888E9A"), native.Hex("#F2B84B")
+		p.branchSearchMatch = native.Hex("#665022")
 	} else {
 		t.Text, t.TextMuted, t.Border = native.Hex("#242831"), native.Hex("#535d6d"), native.Hex("#d6dae1")
 		t.Surface, t.Accent = native.Hex("#ffffff"), native.Hex("#DCDEE2")
@@ -55,6 +78,7 @@ func design(dark bool) tokens {
 		p.settingsControlTrack, p.settingsControlSelected = native.Hex("#E2E5E9"), t.Surface
 		p.treeRepository, p.treeModule = native.Hex("#82BA94"), native.Hex("#3568D4")
 		p.selectionLine, p.favorite = native.Hex("#A8AFBE"), native.Hex("#C48412")
+		p.branchSearchMatch = native.Hex("#FBE4A0")
 	}
 	t.AccentText = t.Text
 	t.AccentHover, t.AccentPressed = t.SurfaceHover, t.SurfacePressed

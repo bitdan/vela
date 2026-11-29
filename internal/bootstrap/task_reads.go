@@ -63,7 +63,7 @@ func connectReadTasks(a *ui.Workspace, invalidate func()) {
 	}
 	originalReviewImportedPatch := a.ReviewImportedPatch
 	a.ReviewImportedPatch = func(ctx context.Context, repo domain.Repository, input domain.ImportedPatch, done func(domain.ImportedPatch, error)) {
-		ctx, finish, err := trackTask(a, invalidate, ctx, repo.Root, "Check Selected Patch", taskKey("ReviewImportedPatch", input.Text, input.Target, input.Reverse, input.Strip, input.Directory, repo.Head, repo.IndexVersion, repo.WorktreeVersion), 2*time.Minute, nil)
+		ctx, finish, err := trackTask(a, invalidate, ctx, repo.Root, "Check Selected Patch", taskKey("ReviewImportedPatch", input.Text, input.Target, input.Reverse, input.ThreeWay, input.Strip, input.Directory, repo.Head, repo.IndexVersion, repo.WorktreeVersion), 2*time.Minute, nil)
 		if err != nil {
 			done(domain.ImportedPatch{}, err)
 			return
@@ -174,6 +174,21 @@ func connectReadTasks(a *ui.Workspace, invalidate func()) {
 			return
 		}
 		originalReadRepositoryLog(ctx, root, snapshot, offset, limit, func(v0 domain.CommitLogPage, v1 error) {
+			if v1 == nil {
+				v1 = ctx.Err()
+			}
+			finish(errors.Join(v1), "")
+			done(v0, v1)
+		})
+	}
+	originalReadRepositoryLogFilters := a.ReadRepositoryLogFilters
+	a.ReadRepositoryLogFilters = func(ctx context.Context, root string, snapshot domain.CommitLogSnapshot, done func(domain.CommitLogFilterData, error)) {
+		ctx, finish, err := trackTask(a, invalidate, ctx, root, "Read Repository Log Filters", taskKey("ReadRepositoryLogFilters", snapshot), 2*time.Minute, nil)
+		if err != nil {
+			done(*new(domain.CommitLogFilterData), err)
+			return
+		}
+		originalReadRepositoryLogFilters(ctx, root, snapshot, func(v0 domain.CommitLogFilterData, v1 error) {
 			if v1 == nil {
 				v1 = ctx.Err()
 			}

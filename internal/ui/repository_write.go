@@ -57,5 +57,6 @@ func (a *Workspace) finishRepositoryWrite(root string, repo domain.Repository, r
 	}
 	if active {
 		a.status = message
+		a.loadPendingLogText()
 	}
 }

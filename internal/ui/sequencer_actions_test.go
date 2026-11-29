@@ -63,15 +63,19 @@ func TestSequencerControlsAndConflictEditor(t *testing.T) {
 			title, side := "Cherry-Pick", "Picked Commit"
 			if kind == "cherry-pick" {
 				// The toolbar must invoke the same operation as the context menu.
-				a.repo().logQuery = "no matching commit"
-				tt.Frame()
-				tt.Frame()
+				a.ReadRepositoryLog = func(_ context.Context, _ string, snapshot domain.CommitLogSnapshot, _, _ int, done func(domain.CommitLogPage, error)) {
+					if snapshot.Text.Text != "no matching commit" {
+						t.Fatalf("unexpected Log search: %+v", snapshot.Text)
+					}
+					done(domain.CommitLogPage{}, nil)
+				}
+				click("Filter commits")
+				tt.Type("no matching commit")
+				tt.Key(0, native.KeyEnter)
 				if button, ok := tt.Access("Cherry-Pick"); !ok || !button.Disabled {
 					t.Fatal("toolbar accepted a commit hidden by the filter")
 				}
-				a.repo().logQuery = ""
-				tt.Frame()
-				tt.Frame()
+				click("Clear text filter")
 				click("Cherry-Pick")
 			} else {
 				title, side = "Revert", "Reverted Parent"

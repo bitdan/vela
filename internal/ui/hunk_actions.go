@@ -74,7 +74,7 @@ func (a *Workspace) hunkDisabled(id commandID, target commandTarget) string {
 		return "Refresh the repository"
 	case a.repositoryWrite != "" || a.repositoryRead != nil || a.patchDialog != nil || a.repositoryOperation != nil || a.repositoryClone != nil || a.indexConfirmation != nil || a.commitConfirmation != nil:
 		return "Wait for the current Git operation"
-	case repo.ResolvingConflicts() || repo.Bisect.Active():
+	case repo.ResolvingConflicts() && (!repo.Rebase.Editing() || len(repo.Conflicts) != 0) || repo.Bisect.Active():
 		return "Finish the current Git operation first"
 	case target.file.Path == "" || target.file.Status != "M" || target.file.OldPath != "":
 		return "Select an ordinary tracked modified file"

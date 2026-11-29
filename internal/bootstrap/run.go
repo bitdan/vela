@@ -222,6 +222,12 @@ func run(layoutPath string) error {
 				mygo.RunOnMain(func() { done(page, err); window.Invalidate() })
 			}()
 		}
+		workspace.ReadRepositoryLogFilters = func(ctx context.Context, root string, snapshot domain.CommitLogSnapshot, done func(domain.CommitLogFilterData, error)) {
+			go func() {
+				data, err := logReader.ReadCommitLogFilters(ctx, root, snapshot)
+				mygo.RunOnMain(func() { done(data, err); window.Invalidate() })
+			}()
+		}
 		workspace.ReadRepositoryFile = func(ctx context.Context, root, source string, file domain.File, done func(domain.File, error)) {
 			go func() {
 				file, err := reader.ReadFile(ctx, root, source, file)

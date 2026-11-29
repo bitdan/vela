@@ -152,6 +152,9 @@ func (a *Workspace) installBackgroundRepository(updated domain.Repository) {
 	}
 	s.Amend = s.Amend && previous.Head == updated.Head
 	s.Repository = updated
+	if !sameLog && a.searchingMainLog() {
+		a.restartLogTextQuery()
+	}
 	s.Changelists.Normalize(updated)
 	if previous.Head == updated.Head && previous.IndexVersion == updated.IndexVersion && previous.WorktreeVersion == updated.WorktreeVersion {
 		a.syncBackgroundRepository()

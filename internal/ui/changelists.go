@@ -250,21 +250,31 @@ func (a *Workspace) changelistControls(c *ui.Context, p tokens) {
 	if session.Repository.Root == "" && len(state.Lists) < 2 {
 		return
 	}
-	ui.Row(c).FillWidth().Height(headerHeight).Padding(0, gap).Gap(gap).AlignItems(ui.Center).Children(func() {
+	logToolbarRow(c).Padding(0, gap).Label("Working changelist controls").Children(func() {
 		name := "All changelists"
 		for _, list := range state.Lists {
 			if list.ID == a.repo().changelistFilter {
 				name = list.Name
 			}
 		}
-		flatToolMenu(c, p, "Changelist filter", name, nil, func(m *ui.Menu) {
+		flatToolMenu(c, p, "Working changelist", "Working changelist: "+name, nil, func(m *ui.Menu) {
 			a.menuNamed(m, filterChangelist, commandTarget{}, "All changelists", "")
 			for _, list := range state.Lists {
 				a.menuNamed(m, filterChangelist, commandTarget{source: list.ID}, fmt.Sprintf("%s (%d)", list.Name, len(list.Paths)), "")
 			}
-		}).Grow(1)
-		titleTool(c, "+", "New Changelist").OnClick(func() { a.run(newChangelist, commandTarget{}) })
-		flatToolMenu(c, p, "Manage Changelists", "…", nil, func(m *ui.Menu) {
+		}).Height(logActionSize).MinWidth(0).Shrink(1)
+		// ButtonBase centers its content; keep the selector content-sized and
+		// left-aligned like the IDEA changelist combo, with actions on the right.
+		ui.Box(c).Grow(1)
+		reason := a.disabledFor(newChangelist, commandTarget{})
+		tooltip := commandLabel(newChangelist)
+		if reason != "" {
+			tooltip = reason
+		}
+		logCompactIcon(c, p, "New Changelist", commitIcons[projectNewIcon]).Disabled(reason != "").Tooltip(tooltip).
+			OnClick(func() { a.run(newChangelist, commandTarget{}) })
+		manage := logCompactIcon(c, p, "Manage Changelists", commitIcons[projectViewIcon]).Tooltip("Manage Changelists")
+		toolbarPopoverMenu(manage, p, func(m *ui.Menu) {
 			m.Submenu("Set Active", func(sub *ui.Menu) {
 				for _, list := range state.Lists {
 					label := list.Name
@@ -277,9 +287,6 @@ func (a *Workspace) changelistControls(c *ui.Context, p tokens) {
 			a.menuGroup(m, commandTarget{}, editChangelist, removeChangelist)
 		})
 	})
-	if len(state.Lists) > 1 {
-		ui.Text(c, "Commit includes staged files from all changelists").FillWidth().SingleLine().Ellipsis("…").FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted).Padding(0, inset)
-	}
 }
 
 func (a *Workspace) changelistMenu(m *ui.Menu) {

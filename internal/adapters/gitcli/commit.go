@@ -44,20 +44,22 @@ func (g *Executor) Commit(ctx context.Context, snapshot domain.Repository, messa
 	if err != nil {
 		return err
 	}
-	if current.CurrentBranch == "Detached HEAD" {
-		return errors.New("check out a local branch before committing")
+	editing := current.CurrentBranch == "Detached HEAD" && snapshot.Rebase.Editing()
+	if err := g.checkCommitWriteState(ctx, snapshot, index, editing); err != nil {
+		return err
 	}
 	if amend {
-		protected, err := domain.ProtectedBranch(policy.ProtectedBranches, current.CurrentBranch)
+		branch := current.CurrentBranch
+		if editing {
+			branch = snapshot.Rebase.Branch
+		}
+		protected, err := domain.ProtectedBranch(policy.ProtectedBranches, branch)
 		if err != nil {
 			return err
 		}
 		if protected {
-			return fmt.Errorf("branch %q is protected; Amend is disabled", current.CurrentBranch)
+			return fmt.Errorf("branch %q is protected; Amend is disabled", branch)
 		}
-	}
-	if err := g.checkCommitState(ctx, current.Root, index); err != nil {
-		return err
 	}
 	if policy.Inspections.CheckTODO {
 		diff, err := g.read(ctx, current.Root, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--unified=0", "--ignore-submodules=none", "--")
@@ -77,7 +79,7 @@ func (g *Executor) Commit(ctx context.Context, snapshot domain.Repository, messa
 			}
 		}
 	}
-	if amend {
+	if amend && !editing {
 		if current.Head == "" {
 			return errors.New("there is no commit to amend")
 		}
@@ -89,7 +91,7 @@ func (g *Executor) Commit(ctx context.Context, snapshot domain.Repository, messa
 		if refs != "" {
 			return ErrPublishedAmend
 		}
-	} else {
+	} else if !amend {
 		diff, err := g.run(ctx, current.Root, "diff", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none",
 			"--ita-invisible-in-index", "--")
 		if err == nil {
@@ -114,7 +116,7 @@ func (g *Executor) Commit(ctx context.Context, snapshot domain.Repository, messa
 	if _, _, err := g.verifyCheckout(ctx, snapshot); err != nil {
 		return err
 	}
-	if err := g.checkCommitState(ctx, current.Root, index); err != nil {
+	if err := g.checkCommitWriteState(ctx, snapshot, index, editing); err != nil {
 		return err
 	}
 	if amend {
@@ -134,11 +136,26 @@ func (g *Executor) Commit(ctx context.Context, snapshot domain.Repository, messa
 	return err
 }
 
+func (g *Executor) checkCommitWriteState(ctx context.Context, repo domain.Repository, index string, editing bool) error {
+	if editing {
+		if err := g.verifyRebase(ctx, repo); err != nil {
+			return err
+		}
+	} else if repo.CurrentBranch == "Detached HEAD" {
+		return errors.New("check out a local branch before committing")
+	}
+	return g.checkOperationMarkers(ctx, repo.Root, index, false, editing)
+}
+
 func (g *Executor) checkCommitState(ctx context.Context, root, index string) error {
 	return g.checkOperationState(ctx, root, index, false)
 }
 
 func (g *Executor) checkOperationState(ctx context.Context, root, index string, allowBisect bool) error {
+	return g.checkOperationMarkers(ctx, root, index, allowBisect, false)
+}
+
+func (g *Executor) checkOperationMarkers(ctx context.Context, root, index string, allowBisect, allowRebaseEdit bool) error {
 	for _, row := range nulFields(index) {
 		fields, _, _ := strings.Cut(row, "\t")
 		if !strings.HasSuffix(fields, " 0") {
@@ -149,7 +166,10 @@ func (g *Executor) checkOperationState(ctx context.Context, root, index string, 
 	if err != nil {
 		return err
 	}
-	markers := []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer"}
+	markers := []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "sequencer"}
+	if !allowRebaseEdit {
+		markers = append(markers, "rebase-merge")
+	}
 	if !allowBisect {
 		markers = append(markers, "BISECT_START")
 	}

@@ -1,0 +1,221 @@
+package ui
+
+import (
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
+
+const headBranchNode = "\x00HEAD"
+
+func (a *Workspace) branchRows(c *ui.Context, p tokens) {
+	s, r := a.Model.Active(), a.repo()
+	clear := func() { r.branchQuery = "" }
+	ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
+		logToolbarRow(c).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Children(func() {
+				search := logSearchField(c, p, &r.branchQuery, "Filter branches", "Branch or tag", "Clear branch search", clear, func() {
+					ui.Icon(c, commitIcons[logSearchIcon]).Size(logToolbarIconSize, logToolbarIconSize).Shrink(0).TextColor(p.theme.TextMuted)
+				}, nil)
+				search.OnShortcut(0, ui.KeyEscape, clear)
+				if r.branchSearchFocus {
+					search.Focus()
+					r.branchSearchFocus = false
+				}
+			})
+		})
+		divider(c, p)
+		words := strings.Fields(r.branchQuery)
+		searching := len(words) != 0
+		outline := r.branchOutline()
+		tree := newFolderTree()
+		matches := make(map[string][]int)
+		head := "HEAD"
+		attached := s.Repository.CurrentBranch != "" && s.Repository.CurrentBranch != "Detached HEAD"
+		if attached {
+			head = "HEAD (Current Branch)"
+		}
+		if hit := branchMatch(head, words); !searching || len(hit) != 0 {
+			tree.add("", headBranchNode)
+			matches[headBranchNode] = hit
+		}
+		for _, group := range []string{"Local", "Remote", "Tags"} {
+			for _, name := range s.Repository.Branches {
+				if repoBranchGroup(s.Repository, name) != group {
+					continue
+				}
+				display := displayBranch(name)
+				hit := branchMatch(display, words)
+				if searching && len(hit) == 0 {
+					continue
+				}
+				matches[name] = hit
+				addBranchTreeRef(&tree, name, group, true)
+			}
+		}
+		outline.prepare(c, p, tree)
+		outline.List.Selected = &r.branchIndex
+		if searching {
+			outline.List.Selected = &r.branchResultIndex
+		}
+		outline.List.Label = func(i int) string {
+			item := outline.Item(i)
+			if item == headBranchNode {
+				return head
+			}
+			if group, ok := tree.folders[item]; ok {
+				return group.name
+			}
+			return displayBranch(item)
+		}
+		contextMenu := func(m *ui.Menu, name string) {
+			if name != headBranchNode {
+				a.branchMenu(m, name)
+			} else if attached {
+				a.branchMenu(m, s.Repository.CurrentBranch)
+			} else if s.Repository.Head != "" {
+				a.menu(m, copyHash, commandTarget{source: s.Repository.Head})
+			}
+		}
+		currentItem := func() string {
+			i := *outline.List.Selected
+			if i >= 0 && i < outline.Rows() {
+				item := outline.Item(i)
+				if _, isGroup := tree.folders[item]; !isGroup {
+					return item
+				}
+			}
+			return ""
+		}
+		list := ui.Outline(c.Key(searching), &outline.OutlineState, tree.roots, func(item string) []string { return tree.children[item] }, func(name string) {
+			if group, ok := tree.folders[name]; ok {
+				ui.Row(c).Grow(1).Height(rowHeight).Gap(gap).AlignItems(ui.Center).Children(func() {
+					if tree.parent[name] != "" {
+						folderIcon(c, p, folderNode)
+					}
+					branchMatchLabel(c, p, group.name, "Branch folder "+strings.ReplaceAll(strings.TrimPrefix(name, "\x00"), "\x00", "/"), group.name, branchMatch(group.name, words), 0)
+				})
+				return
+			}
+			icon, color := branchIcon, p.theme.TextMuted
+			if branchGroup(name) == "Tags" {
+				icon = tagIcon
+			}
+			if name == s.Repository.CurrentBranch || name == headBranchNode {
+				icon, color = favoriteIcon, p.favorite
+			}
+			ui.Row(c).Grow(1).Height(rowHeight).Gap(logToolbarRadius).AlignItems(ui.Center).
+				ContextMenu(func(m *ui.Menu) { contextMenu(m, name) }).Children(func() {
+				ui.Icon(c, icon).Size(logToolbarIconSize, logToolbarIconSize).TextColor(color)
+				if name == headBranchNode {
+					branchMatchLabel(c, p, head, head, s.Repository.CurrentBranch, matches[name], 0)
+				} else {
+					display := displayBranch(name)
+					base := path.Base(display)
+					branchMatchLabel(c, p, base, display, display, matches[name], len([]rune(display))-len([]rune(base)))
+				}
+			})
+		}).Grow(1).FillWidth().Label("Branches list").ContextMenu(func(m *ui.Menu) {
+			if name := currentItem(); name != "" {
+				contextMenu(m, name)
+			}
+		}).HandleInput(func(event ui.InputEvent) bool {
+			if event.Kind != ui.InputText || strings.TrimSpace(event.Text) == "" {
+				return false
+			}
+			r.branchQuery += event.Text
+			r.branchSearchFocus = true
+			return true
+		})
+		if name := currentItem(); list.Changed() && name != "" {
+			if name == headBranchNode {
+				name = s.Repository.CurrentBranch
+			}
+			if name != "" {
+				a.run(selectBranch, commandTarget{source: name})
+			}
+		}
+		if len(tree.roots) == 0 {
+			list.Children(func() { ui.Text(c, "No matching branches").Padding(inset).TextColor(p.theme.TextMuted) })
+		}
+	})
+}
+
+func addBranchTreeRef(tree *folderTree, name, group string, directories bool) {
+	parent := tree.folder("", group, folderNode)
+	if dir := path.Dir(displayBranch(name)); directories && dir != "." {
+		for segment := range strings.SplitSeq(dir, "/") {
+			parent = tree.folder(parent, segment, folderNode)
+		}
+	}
+	tree.add(parent, name)
+}
+
+// Prefer a contiguous fragment, then try the letters in order. Like the
+// IDEA branch matcher, a multiword query highlights its longest matching word.
+func branchMatch(name string, words []string) []int {
+	if len(words) == 0 {
+		return nil
+	}
+	label := []rune(strings.ToLower(name))
+	var best []int
+	for _, word := range words {
+		pattern := []rune(strings.ToLower(word))
+		if len(pattern) <= len(best) || len(pattern) > len(label) {
+			continue
+		}
+		for i := 0; i+len(pattern) <= len(label); i++ {
+			if slices.Equal(label[i:i+len(pattern)], pattern) {
+				best = make([]int, len(pattern))
+				for j := range best {
+					best[j] = i + j
+				}
+				break
+			}
+		}
+		if len(best) == len(pattern) {
+			continue
+		}
+		var candidate []int
+		for i, ch := range label {
+			if ch == pattern[len(candidate)] {
+				candidate = append(candidate, i)
+				if len(candidate) == len(pattern) {
+					best = candidate
+					break
+				}
+			}
+		}
+	}
+	return best
+}
+
+func branchMatchLabel(c *ui.Context, p tokens, text, label, tip string, matches []int, offset int) {
+	for len(matches) != 0 && matches[0] < offset {
+		matches = matches[1:]
+	}
+	if len(matches) == 0 {
+		ui.Text(c, text).Label(label).Tooltip(tip).SingleLine().Ellipsis("…")
+		return
+	}
+	runes := []rune(text)
+	var spans []ui.Span
+	start := 0
+	for len(matches) != 0 {
+		from, to := matches[0]-offset, matches[0]-offset+1
+		matches = matches[1:]
+		for len(matches) != 0 && matches[0]-offset == to {
+			to++
+			matches = matches[1:]
+		}
+		if from > start {
+			spans = append(spans, ui.Span{Text: string(runes[start:from])})
+		}
+		spans = append(spans, ui.Span{Text: string(runes[from:to]), Background: p.branchSearchMatch})
+		start = to
+	}
+	spans = append(spans, ui.Span{Text: string(runes[start:])})
+	ui.RichText(c, spans...).Label(label).Tooltip(tip).SingleLine().Ellipsis("…")
+}

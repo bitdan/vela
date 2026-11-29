@@ -32,22 +32,24 @@ func (s *patchImportDialog) mappedPatchPath(source string) (string, error) {
 	return application.ResolveImportedPatchPath(source, depth, s.directory)
 }
 
-func (a *Workspace) patchRelocationControls(c *ui.Context, p tokens) {
+func (a *Workspace) patchRelocationControls(c *ui.Context, p tokens) ui.Element {
 	s := a.patchImport
 	if s.input.Text == "" {
-		return
+		return ui.Element{}
 	}
 	busy := s.busy || s.picking || s.request != nil
+	var directoryInput ui.Element
 	ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "Strip").TextColor(p.theme.TextMuted)
 		depths := make([]string, 16)
 		for i := range depths {
 			depths[i] = strconv.Itoa(i + 1)
 		}
-		if ui.Select(c, &s.stripDepth, depths).Width(68).Label("Patch strip depth").Tooltip("1 removes a/ or b/; 2 also removes the next directory").Disabled(busy).Changed() {
+		if ui.Select(c, &s.stripDepth, depths).Width(patchDialogStripWidth).Height(logActionSize).Label("Patch strip depth").Tooltip("1 removes a/ or b/; 2 also removes the next directory").Disabled(busy).Changed() {
 			a.rebuildImportedPatch()
 		}
 		ui.Text(c, "Target folder").TextColor(p.theme.TextMuted)
-		ui.TextInput(c, &s.directory).Label("Patch destination directory").Placeholder("Repository-relative folder; empty = root").Grow(1).Tooltip("Existing directory inside this repository, using /; no absolute paths or parent traversal").Disabled(busy).OnChange(func() { a.rebuildImportedPatch() })
+		directoryInput = ui.TextInput(c, &s.directory).Height(logActionSize).Label("Patch destination directory").Placeholder("Repository-relative folder; empty = root").Grow(1).Tooltip("Existing directory inside this repository, using /; no absolute paths or parent traversal").Disabled(busy).OnChange(func() { a.rebuildImportedPatch() })
 	})
+	return directoryInput
 }

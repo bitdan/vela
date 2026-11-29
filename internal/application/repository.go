@@ -2,13 +2,17 @@ package application
 
 import (
 	"context"
+	"errors"
 
 	"vela/internal/domain"
 )
 
+var ErrFileNotInRevision = errors.New("file does not exist in the target revision")
+
 // RepositoryLogReader pages one immutable set of reachable commits.
 type RepositoryLogReader interface {
 	ReadCommitLog(context.Context, string, domain.CommitLogSnapshot, int, int) (domain.CommitLogPage, error)
+	ReadCommitLogFilters(context.Context, string, domain.CommitLogSnapshot) (domain.CommitLogFilterData, error)
 }
 
 type RepositoryReader interface {

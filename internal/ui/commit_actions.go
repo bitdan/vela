@@ -29,34 +29,91 @@ type emptyChangelistConfirmation struct {
 	names      []string
 }
 
-func (a *Workspace) commitForm(c *ui.Context, p tokens) {
+const (
+	commitMessageHistory      commandID = "git.commit-message-history"
+	showCommitOptions         commandID = "workspace.show-commit-options"
+	commitMessageHistoryLimit           = 25
+)
+
+func commitHistoryMessage(entry domain.Commit) string {
+	if entry.Body == "" {
+		return entry.Subject
+	}
+	return entry.Subject + "\n\n" + entry.Body
+}
+
+func (a *Workspace) commitMessageEditor(c *ui.Context, p tokens, busy, amendDisabled bool) {
 	s := a.Model.Active()
-	busy := a.repositoryWrite == s.Repository.Root
-	divider(c, p)
-	ui.Column(c).FillWidth().Padding(gap, inset).Gap(gap).Children(func() {
-		ui.Checkbox(c, &s.Amend, "Amend last commit").
-			Disabled(busy || s.Repository.Head == "" || s.Repository.CurrentBranch == "Detached HEAD").
+	logToolbarRow(c).Label("Commit message toolbar").Children(func() {
+		ui.Checkbox(c, &s.Amend, "Amend").Height(logActionSize).
+			Disabled(busy || amendDisabled).
 			OnChange(func() {
 				if s.Amend && strings.TrimSpace(s.Message) == "" {
 					s.Message = s.Repository.HeadMessage
 				}
 			})
-		ui.TextArea(c, &s.Message).Label("Commit message").Placeholder("Commit message").
-			Height(66).FillWidth().Disabled(busy)
-		ui.Row(c).Gap(gap).AlignItems(ui.Center).Children(func() {
+		history := logCompactIcon(c, p, commandLabel(commitMessageHistory), commitIcons[commitMessageHistory])
+		reason := a.disabledFor(commitMessageHistory, commandTarget{})
+		tooltip := commandLabel(commitMessageHistory)
+		if reason != "" {
+			tooltip = reason
+		}
+		history.Disabled(reason != "").Tooltip(tooltip)
+		toolbarPopoverMenu(history, p, func(m *ui.Menu) {
+			m.MaxWidth(logFilterSelectorWidth)
+			count := 0
+			for _, entry := range s.Repository.History {
+				message := commitHistoryMessage(entry)
+				if strings.TrimSpace(message) == "" {
+					continue
+				}
+				label := entry.Subject
+				if label == "" {
+					label, _, _ = strings.Cut(message, "\n")
+				}
+				if m.Item(label).ID("commit-message-history:" + entry.Hash).Tooltip(message).Chosen() {
+					s.Message = message
+				}
+				count++
+				if count == commitMessageHistoryLimit {
+					break
+				}
+			}
+		})
+	})
+	ui.TextArea(c, &s.Message).Label("Commit message").Placeholder("Commit Message").
+		Height(commitMessageHeight).FillWidth().Disabled(busy)
+}
+
+func (a *Workspace) commitOptionsButton(c *ui.Context, p tokens) {
+	reason := a.disabledFor(showCommitOptions, commandTarget{})
+	tooltip := commandLabel(showCommitOptions)
+	if reason != "" {
+		tooltip = reason
+	}
+	logCompactIcon(c, p, commandLabel(showCommitOptions), commitIcons[showCommitOptions]).
+		Disabled(reason != "").Tooltip(tooltip).OnClick(func() { a.run(showCommitOptions, commandTarget{}) })
+}
+
+func (a *Workspace) commitForm(c *ui.Context, p tokens) {
+	s := a.Model.Active()
+	busy := a.repositoryWrite == s.Repository.Root
+	divider(c, p)
+	ui.Column(c).FillWidth().Padding(commitPanelVerticalInset, gap).Gap(logToolbarGap).Children(func() {
+		a.commitMessageEditor(c, p, busy, s.Repository.Head == "" || s.Repository.CurrentBranch == "Detached HEAD" && !s.Repository.Rebase.Editing())
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Label("Commit actions").Children(func() {
 			label, access := "Commit", "Create Commit"
 			if s.Amend {
 				label, access = "Amend", "Amend Commit"
 			}
 			reason := a.disabledFor(commitRepository, commandTarget{})
-			ui.PrimaryButton(c, label).Label(access).Disabled(reason != "").Tooltip(reason).
+			ui.PrimaryButton(c, label).Height(controlHeight).Label(access).Disabled(reason != "").Tooltip(reason).
 				OnClick(func() { a.run(commitRepository, commandTarget{}) })
 			if len(s.Repository.Remotes) > 0 {
 				a.button(c, commitAndPush, commandLabel(commitAndPush))
 			}
-			if len(s.Repository.Staged) > 0 {
-				ui.Text(c, fileCount(len(s.Repository.Staged))+" staged").TextColor(p.theme.TextMuted)
-			}
+			ui.Box(c).Grow(1)
+			a.commitOptionsButton(c, p)
 		})
 	})
 }
@@ -72,7 +129,7 @@ func (a *Workspace) commitDisabled() string {
 		return "Refresh the repository before committing"
 	case s.Repository.Bisect.Active():
 		return "End Bisect before committing"
-	case s.Repository.CurrentBranch == "Detached HEAD":
+	case s.Repository.CurrentBranch == "Detached HEAD" && !s.Repository.Rebase.Editing():
 		return "Check out a local branch before committing"
 	case s.Amend && s.Repository.Head == "":
 		return "There is no commit to amend"
@@ -82,7 +139,11 @@ func (a *Workspace) commitDisabled() string {
 		return "Enter a commit message"
 	}
 	if s.Amend {
-		protected, err := domain.ProtectedBranch(a.Layout.VersionControl.Git.ProtectedBranches, s.Repository.CurrentBranch)
+		branch := s.Repository.CurrentBranch
+		if s.Repository.Rebase.Editing() {
+			branch = s.Repository.Rebase.Branch
+		}
+		protected, err := domain.ProtectedBranch(a.Layout.VersionControl.Git.ProtectedBranches, branch)
 		if err != nil {
 			return err.Error()
 		}

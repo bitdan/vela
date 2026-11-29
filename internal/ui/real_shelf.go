@@ -79,7 +79,8 @@ func (a *Workspace) realShelfDisabled(id commandID, t commandTarget) string {
 	if a.repositoryWrite != "" || a.repositoryRead != nil || a.repositoryOperation != nil || a.indexConfirmation != nil || a.commitConfirmation != nil {
 		return "Wait for the current Git operation"
 	}
-	if repo.ResolvingConflicts() || repo.Bisect.Active() {
+	shelvingEdit := repo.Rebase.Editing() && len(repo.Conflicts) == 0 && (id == shelve || id == shelveSilently)
+	if repo.ResolvingConflicts() && !shelvingEdit || repo.Bisect.Active() {
 		return "Finish the current Git operation first"
 	}
 	if id == shelve || id == shelveSilently {

@@ -27,6 +27,9 @@ func (g *Executor) ExecuteRepositoryOperation(ctx context.Context, repo domain.R
 	if err != nil {
 		return err
 	}
+	if err := g.guardRebaseEditOperation(ctx, current, op); err != nil {
+		return err
+	}
 	if err := op.Safety.CheckOperation(current, op); err != nil {
 		return err
 	}
@@ -69,7 +72,7 @@ func (g *Executor) ExecuteRepositoryOperation(ctx context.Context, repo domain.R
 		return g.syncRemote(ctx, repo, current, index, op)
 	case domain.StartMerge, domain.ContinueMerge, domain.AbortMerge:
 		return g.merge(ctx, repo, index, op)
-	case domain.StartRebase, domain.ContinueRebase, domain.SkipRebase, domain.AbortRebase:
+	case domain.StartRebase, domain.ContinueRebase, domain.SkipRebase, domain.AbortRebase, domain.SplitRebaseCommit:
 		return g.rebase(ctx, repo, index, op)
 	case domain.StartCherryPick, domain.StartRevert, domain.ContinueSequence, domain.SkipSequence, domain.AbortSequence:
 		return g.sequence(ctx, repo, index, op)
@@ -283,10 +286,14 @@ func (g *Executor) verifyUpstream(ctx context.Context, repo domain.Repository, r
 }
 
 func (g *Executor) requireCleanTracked(ctx context.Context, root string) error {
+	return g.requireCleanTrackedFor(ctx, root, "commit or stash tracked changes before changing the working tree")
+}
+
+func (g *Executor) requireCleanTrackedFor(ctx context.Context, root, reason string) error {
 	value, err := g.read(ctx, root, "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z",
 		"--untracked-files=no", "--ignore-submodules=none")
 	if err == nil && value != "" {
-		return errors.New("commit or stash tracked changes before changing the working tree")
+		return errors.New(reason)
 	}
 	return err
 }

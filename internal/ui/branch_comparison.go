@@ -34,6 +34,8 @@ type branchComparisonDialog struct {
 	selected                                    int
 	list                                        ui.ListState
 	request                                     *readRequest
+	diffRequest                                 *readRequest
+	workingFiles                                folderOutline
 	sides                                       [2]*comparisonSide
 	split                                       float32
 	tabID                                       string
@@ -69,7 +71,7 @@ func (a *Workspace) branchComparisonDisabled(id commandID, t commandTarget) stri
 		if a.repositoryRead != nil || a.repositoryWrite != "" || a.repositoryOperation != nil {
 			return "Wait for the current repository operation"
 		}
-		if r.Head == "" || r.IndexVersion == "" || operationRef(r, t.source) == "" {
+		if t.source == "" || r.Head == "" || r.IndexVersion == "" || operationRef(r, t.source) == "" {
 			return "Select a committed local branch, remote branch or tag"
 		}
 		if (id == missingBranchCommits || id == compareCurrentBranch) && a.ReadRepositoryComparisonCommits == nil {
@@ -83,6 +85,9 @@ func (a *Workspace) branchComparisonDisabled(id commandID, t commandTarget) stri
 	}
 	if s.mode == "committed" {
 		return a.twoWayComparisonDisabled(id, t)
+	}
+	if s.mode == "working" {
+		return a.workingComparisonDisabled(s, id, t)
 	}
 	if id == applyComparisonFilters || id == clearComparisonFilters || id == selectComparisonCommit || id == comparisonParent {
 		return "Available in branch comparison tabs"
@@ -105,20 +110,11 @@ func (a *Workspace) branchComparisonDisabled(id commandID, t commandTarget) stri
 		}
 		return ""
 	}
-	if s.mode == "missing" {
-		if s.selected < 0 || s.selected >= len(s.commits) {
-			return "Select a missing commit"
-		}
-		if a.ReadRepositoryRevisionTree == nil {
-			return "Historical repository browser unavailable"
-		}
-	} else {
-		if s.selected < 0 || s.selected >= len(s.comparison.Files) {
-			return "Select a changed file"
-		}
-		if a.ReadRepositoryFile == nil {
-			return "File reader unavailable"
-		}
+	if s.selected < 0 || s.selected >= len(s.commits) {
+		return "Select a missing commit"
+	}
+	if a.ReadRepositoryRevisionTree == nil {
+		return "Historical repository browser unavailable"
 	}
 	return ""
 }
@@ -135,13 +131,16 @@ func (a *Workspace) runBranchComparison(id commandID, t commandTarget) {
 			mode = "missing"
 		}
 		s := &branchComparisonDialog{open: true, root: r.Root, ref: operationRef(r, t.source), label: t.source, rightLabel: r.CurrentBranch, mode: mode, snapshot: r, selected: -1}
-		if mode == "committed" {
+		if mode != "missing" {
 			s.tabID = "branch-compare:" + rand.Text()
+			if mode == "working" {
+				stopRead(&a.repositoryFileRead)
+			}
 			a.cancelSessionNavigation()
 			view := a.repo()
 			view.preview, view.mergeActive = nil, ""
 			for i, entry := range view.tabs {
-				if existing := entry.comparison; existing != nil && existing.ref == s.ref && existing.rightLabel == s.rightLabel {
+				if existing := entry.comparison; existing != nil && existing.mode == mode && existing.ref == s.ref && existing.rightLabel == s.rightLabel {
 					view.active = i
 					return
 				}
@@ -159,6 +158,10 @@ func (a *Workspace) runBranchComparison(id commandID, t commandTarget) {
 		a.runTwoWayComparison(id, t)
 		return
 	}
+	if s.mode == "working" {
+		a.runWorkingComparison(s, id, t)
+		return
+	}
 	switch id {
 	case closeBranchComparison:
 		a.closeBranchComparisonDialog()
@@ -173,15 +176,12 @@ func (a *Workspace) runBranchComparison(id commandID, t commandTarget) {
 		oid := s.commits[s.selected].Hash
 		a.closeBranchComparisonDialog()
 		a.run(showRepositoryRevision, commandTarget{source: oid})
-	case openComparisonEntry:
-		target := commandTarget{source: s.comparison.Source(), file: s.comparison.Files[s.selected]}
-		a.closeBranchComparisonDialog()
-		a.run(openDiff, target)
 	}
 }
 
 func (a *Workspace) loadBranchComparison(s *branchComparisonDialog) {
 	stopRead(&s.request)
+	stopRead(&s.diffRequest)
 	s.ready = false
 	s.more = false
 	s.message = ""
@@ -209,11 +209,20 @@ func (a *Workspace) loadBranchComparison(s *branchComparisonDialog) {
 		}
 		stopRead(&s.request)
 		if err != nil {
-			s.message = "Could not compare branches · " + err.Error()
+			if s.mode == "working" {
+				s.message = fmt.Sprintf("Could not load diff with %s: %v", displayBranch(s.label), err)
+			} else {
+				s.message = "Could not compare branches · " + err.Error()
+			}
 			return
 		}
 		if !fixedObjectID(result.Left) || s.mode != "working" && !fixedObjectID(result.Right) || len(result.Files) > 10000 {
 			s.message = "Invalid branch comparison response"
+			return
+		}
+		if s.mode == "working" && (result.Right != "" || len(result.WorktreeVersion) != 64 ||
+			!fixedObjectID(result.WorktreeVersion) || result.WorktreeVersion != s.snapshot.WorktreeVersion) {
+			s.message = "Invalid working tree comparison snapshot"
 			return
 		}
 		s.comparison = result
@@ -271,37 +280,16 @@ func (a *Workspace) loadComparisonCommits(s *branchComparisonDialog) {
 
 func (a *Workspace) branchComparisonView(c *ui.Context, p tokens) {
 	s := a.branchComparison
-	if s.mode == "committed" {
-		return
-	}
 	w, h := c.Size()
-	title := "Compare Branches"
-	if s.mode == "working" {
-		title = "Branch vs Working Tree"
-	}
-	if s.mode == "missing" {
-		title = "Missing Commits"
-	}
 	ui.DialogBase(c, &s.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .28))
 		panel.Width(min(w-32, 920)).Height(min(h-32, 650)).Background(p.panel).Border(1, p.theme.Border).Radius(6).Label("Branch Comparison dialog").Column().Children(func() {
-			heading(c, p, title, "")
+			heading(c, p, "Missing Commits", "")
 			ui.Column(c).FillWidth().Padding(inset).Gap(gap).Children(func() {
 				ui.Text(c, s.root).SingleLine().Ellipsis("…").FillWidth()
-				direction := s.label + " → " + s.rightLabel
-				if s.mode == "working" {
-					direction = s.label + " → tracked working tree snapshot"
-				}
-				if s.mode == "missing" {
-					direction = "Commits in " + s.label + " missing from " + s.rightLabel
-				}
-				ui.Text(c, direction).FillWidth()
+				ui.Text(c, "Commits in "+s.label+" missing from "+s.rightLabel).FillWidth()
 				if s.ready {
-					right := s.comparison.Right
-					if right == "" {
-						right = "working snapshot"
-					}
-					ui.Text(c, s.comparison.Left+" → "+right).FillWidth().SingleLine().Ellipsis("…").TextColor(p.theme.TextMuted)
+					ui.Text(c, s.comparison.Left+" → "+s.comparison.Right).FillWidth().SingleLine().Ellipsis("…").TextColor(p.theme.TextMuted)
 				}
 				if s.request != nil {
 					ui.Text(c, "Reading branch comparison…")
@@ -310,73 +298,34 @@ func (a *Workspace) branchComparisonView(c *ui.Context, p tokens) {
 					ui.Text(c, s.message).FillWidth().TextColor(p.theme.Danger)
 				}
 			})
-			count := len(s.comparison.Files)
-			if s.mode == "missing" {
-				count = len(s.commits)
-			}
+			count := len(s.commits)
 			s.list.Selected = &s.selected
-			s.list.Key = func(i int) any {
-				if s.mode == "missing" {
-					return s.commits[i].Hash
-				}
-				return s.comparison.Files[i].Path
-			}
-			s.list.Label = func(i int) string {
-				if s.mode == "missing" {
-					return s.commits[i].Subject
-				}
-				return s.comparison.Files[i].Path
-			}
+			s.list.Key = func(i int) any { return s.commits[i].Hash }
+			s.list.Label = func(i int) string { return s.commits[i].Subject }
 			list := ui.List(c, &s.list, count, func(i int) {
 				ui.Row(c).FillWidth().Height(rowHeight).Padding(0, gap).Gap(gap).AlignItems(ui.Center).Children(func() {
-					if s.mode == "missing" {
-						entry := s.commits[i]
-						ui.Text(c, entry.Hash[:min(10, len(entry.Hash))]).Width(88).TextColor(p.theme.TextMuted)
-						ui.Text(c, entry.Subject).Grow(1).SingleLine().Ellipsis("…")
-						ui.Text(c, entry.Author).Width(120).SingleLine().Ellipsis("…")
-					} else {
-						file := s.comparison.Files[i]
-						ui.Text(c, file.Status).Width(24)
-						name := file.Path
-						if file.OldPath != "" {
-							name = file.OldPath + " → " + file.Path
-						}
-						ui.Text(c, name).Grow(1).SingleLine().Ellipsis("…")
-					}
+					entry := s.commits[i]
+					ui.Text(c, entry.Hash[:min(10, len(entry.Hash))]).Width(88).TextColor(p.theme.TextMuted)
+					ui.Text(c, entry.Subject).Grow(1).SingleLine().Ellipsis("…")
+					ui.Text(c, entry.Author).Width(120).SingleLine().Ellipsis("…")
 				})
 			}).Grow(1).FillWidth().Label("Branch Comparison results")
 			if count == 0 && s.ready && s.request == nil && s.message == "" {
 				list.Children(func() {
-					text := "No changed tracked files"
-					if s.mode == "missing" {
-						text = "No commits missing from the current branch"
-					}
-					ui.Text(c, text).Padding(inset).TextColor(p.theme.TextMuted)
+					ui.Text(c, "No commits missing from the current branch").Padding(inset).TextColor(p.theme.TextMuted)
 				})
 			}
 			if list.Submitted() {
-				id := openComparisonEntry
-				if s.mode == "missing" {
-					id = browseComparisonCommit
-				}
-				a.pending = func() { a.run(id, commandTarget{}) }
+				a.pending = func() { a.run(browseComparisonCommit, commandTarget{}) }
 			}
 			divider(c, p)
 			ui.Row(c).FillWidth().Padding(inset).Gap(gap).Justify(ui.End).Children(func() {
 				ui.Text(c, fmt.Sprintf("%d results loaded", count)).Grow(1)
 				ui.Button(c, "Cancel Query").Label(commandLabel(cancelBranchComparison)).Disabled(a.branchComparisonDisabled(cancelBranchComparison, commandTarget{}) != "").OnClick(func() { a.run(cancelBranchComparison, commandTarget{}) })
 				ui.Button(c, "Reload").OnClick(func() { a.run(reloadBranchComparison, commandTarget{}) })
-				if s.mode == "missing" {
-					ui.Button(c, "Load More").Label(commandLabel(loadMoreComparisonCommits)).Disabled(a.branchComparisonDisabled(loadMoreComparisonCommits, commandTarget{}) != "").OnClick(func() { a.run(loadMoreComparisonCommits, commandTarget{}) })
-				}
+				ui.Button(c, "Load More").Label(commandLabel(loadMoreComparisonCommits)).Disabled(a.branchComparisonDisabled(loadMoreComparisonCommits, commandTarget{}) != "").OnClick(func() { a.run(loadMoreComparisonCommits, commandTarget{}) })
 				ui.Button(c, "Close").Label(commandLabel(closeBranchComparison)).OnClick(func() { a.run(closeBranchComparison, commandTarget{}) })
-				id := openComparisonEntry
-				label := "Show Diff"
-				if s.mode == "missing" {
-					id = browseComparisonCommit
-					label = "Browse Commit"
-				}
-				ui.PrimaryButton(c, label).Label(commandLabel(id)).Disabled(a.branchComparisonDisabled(id, commandTarget{}) != "").OnClick(func() { a.run(id, commandTarget{}) })
+				ui.PrimaryButton(c, "Browse Commit").Label(commandLabel(browseComparisonCommit)).Disabled(a.branchComparisonDisabled(browseComparisonCommit, commandTarget{}) != "").OnClick(func() { a.run(browseComparisonCommit, commandTarget{}) })
 			})
 		})
 	})

@@ -10,7 +10,7 @@ import (
 	"vela/internal/domain"
 )
 
-var importedIndexHeader = regexp.MustCompile(`^index [0-9a-f]+\.\.[0-9a-f]+(?: (100644|100755))?$`)
+var importedIndexHeader = regexp.MustCompile(`^index ([0-9a-f]+)\.\.([0-9a-f]+)(?: (100644|100755))?$`)
 
 func patchPathToken(token string) (string, error) {
 	token = strings.TrimSuffix(token, "\t")
@@ -161,16 +161,17 @@ func parseImportedFile(raw string) (domain.PatchDocument, string, error) {
 		if match == nil {
 			return bad()
 		}
+		file.OldBlob, file.NewBlob = match[1], match[2]
 		if file.Kind == "A" || file.Kind == "D" {
-			if match[1] != "" && match[1] != mode {
+			if match[3] != "" && match[3] != mode {
 				return bad()
 			}
 		} else if file.OldMode != "" {
-			if match[1] != "" {
+			if match[3] != "" {
 				return bad()
 			}
 		} else {
-			mode = match[1]
+			mode = match[3]
 			if mode == "" {
 				return bad()
 			}
@@ -193,8 +194,7 @@ func parseImportedFile(raw string) (domain.PatchDocument, string, error) {
 		if !hasIndex {
 			return bad()
 		}
-		ids := strings.Split(strings.Fields(lines[i-1])[1], "..")
-		if len(ids) != 2 || len(ids[0]) != 40 && len(ids[0]) != 64 || len(ids[1]) != len(ids[0]) {
+		if len(file.OldBlob) != 40 && len(file.OldBlob) != 64 || len(file.NewBlob) != len(file.OldBlob) {
 			return bad()
 		}
 		file.Binary = true

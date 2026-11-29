@@ -55,7 +55,12 @@ func connectWriteTasks(a *ui.Workspace, invalidate func()) {
 			return
 		}
 		originalApplyImportedPatch(ctx, repo, doc, func(v0 domain.Repository, v1 error, v2 error) {
-			finish(errors.Join(v1, v2), writeTaskResult(v1, v2))
+			var conflicts *domain.ImportedPatchConflicts
+			if errors.As(v1, &conflicts) {
+				finish(v2, conflicts.Error()+"\n"+writeTaskResult(nil, v2))
+			} else {
+				finish(errors.Join(v1, v2), writeTaskResult(v1, v2))
+			}
 			done(v0, v1, v2)
 		})
 	}

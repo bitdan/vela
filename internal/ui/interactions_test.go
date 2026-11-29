@@ -129,6 +129,7 @@ func TestLogNavigationAndMockStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("no such commit")
+	tt.Key(0, native.KeyEnter)
 	if !tt.HasText("No matching commits") {
 		t.Fatal("empty filter state missing")
 	}

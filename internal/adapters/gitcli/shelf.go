@@ -26,7 +26,13 @@ func (g *Executor) shelfCommit(ctx context.Context, root, tree, message string, 
 
 func (g *Executor) shelfOperation(ctx context.Context, repo domain.Repository, index string, op domain.RepositoryOperation) error {
 	ctx = canonicalHistory(ctx)
-	if err := g.checkCommitState(ctx, repo.Root, index); err != nil {
+	var err error
+	if op.Kind == domain.SaveShelf && repo.Rebase.Editing() {
+		err = g.checkCommitWriteState(ctx, repo, index, true)
+	} else {
+		err = g.checkCommitState(ctx, repo.Root, index)
+	}
+	if err != nil {
 		return err
 	}
 	shelves, err := g.readShelves(ctx, repo)

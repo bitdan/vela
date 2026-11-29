@@ -92,12 +92,54 @@ func (a *Workspace) loadComparisonSelectionDetails(s *branchComparisonDialog, si
 	})
 }
 
-func (a *Workspace) comparisonChangedFilesView(c *ui.Context, p tokens, s *branchComparisonDialog, side *comparisonSide, target commandTarget, label string) {
+func comparisonDiffTarget(side *comparisonSide, target commandTarget) (commandTarget, bool) {
+	index := side.file
+	if target.comparisonSource != "" {
+		index = target.index
+	}
+	if index < 0 || index >= len(side.files) {
+		return commandTarget{}, false
+	}
+	diff := comparisonFileDiff(side, index)
+	if target.comparisonSource != "" && (diff.source != target.comparisonSource || diff.file.Path != target.file.Path || diff.file.OldPath != target.file.OldPath) {
+		return commandTarget{}, false
+	}
+	return diff, true
+}
+
+func comparisonFileDiff(side *comparisonSide, index int) commandTarget {
+	source := side.revision
+	if len(side.fileSources) == len(side.files) {
+		source = side.fileSources[index]
+	} else if side.selected >= 0 && side.selected < len(side.commits) {
+		entry := side.commits[side.selected]
+		parent := max(side.parent, 1) - 1
+		// Selection may have advanced before its detail request replaces the rows.
+		if entry.Hash == side.revision && parent < len(entry.ParentHashes) {
+			source = (domain.RevisionComparison{Left: entry.ParentHashes[parent], Right: entry.Hash}).Source()
+		}
+	}
+	return commandTarget{source: source, file: side.files[index]}
+}
+
+func (a *Workspace) comparisonChangedFilesView(c *ui.Context, side *comparisonSide, target commandTarget, label string) {
+	fileRow := func(i int) {
+		diff := comparisonFileDiff(side, i)
+		fileTarget := target
+		fileTarget.index, fileTarget.file, fileTarget.comparisonSource = i, diff.file, diff.source
+		comparisonFileLabel(c, diff.file, label).ContextMenu(func(m *ui.Menu) {
+			a.menuNamed(m, openComparisonEntry, fileTarget, "Show Diff", "")
+			a.menuNamed(m, browseComparisonCommit, target, "Browse Commit", "")
+		})
+	}
 	if a.ReadRepositoryComparisonChanges == nil {
 		side.fileList.Selected = &side.file
 		side.fileList.Key = func(i int) any { return side.files[i].Path }
 		side.fileList.Label = func(i int) string { return side.files[i].Path }
-		list := ui.List(c, &side.fileList, len(side.files), func(i int) { comparisonFileLabel(c, side.files[i], label) }).Grow(1).FillWidth().Label("Comparison changed files " + label)
+		list := ui.List(c, &side.fileList, len(side.files), fileRow).Grow(1).FillWidth().Label("Comparison changed files " + label)
+		if list.FocusWithin() {
+			a.markShortcutScope(application.KeymapList)
+		}
 		if list.Submitted() {
 			a.pending = func() { a.run(openComparisonEntry, target) }
 		}
@@ -132,9 +174,12 @@ func (a *Workspace) comparisonChangedFilesView(c *ui.Context, p tokens, s *branc
 			group := side.groups[-key-1]
 			ui.Text(c, fmt.Sprintf("%s (%d)", group.Title, len(group.Files))).Label("Comparison group " + label + " " + group.Source).Bold().FillWidth().SingleLine().Ellipsis("…").Height(rowHeight)
 		} else {
-			comparisonFileLabel(c, side.files[key], label)
+			fileRow(key)
 		}
 	}).Grow(1).FillWidth().Label("Comparison changed files " + label)
+	if list.FocusWithin() {
+		a.markShortcutScope(application.KeymapList)
+	}
 	if side.groupRow < 0 && side.file >= 0 {
 		for row := 0; row < state.Rows(); row++ {
 			if state.Item(row) == side.file {
@@ -164,10 +209,10 @@ func (a *Workspace) comparisonChangedFilesView(c *ui.Context, p tokens, s *branc
 	}
 }
 
-func comparisonFileLabel(c *ui.Context, file domain.File, label string) {
+func comparisonFileLabel(c *ui.Context, file domain.File, label string) ui.Element {
 	name := file.Path
 	if file.OldPath != "" {
 		name = file.OldPath + " → " + name
 	}
-	ui.Text(c, file.Status+"  "+name).Label("Comparison file " + label + " " + file.Path).Height(rowHeight).FillWidth().SingleLine().Ellipsis("…")
+	return ui.Text(c, file.Status+"  "+name).Label("Comparison file " + label + " " + file.Path).Height(rowHeight).FillWidth().SingleLine().Ellipsis("…")
 }

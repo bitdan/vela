@@ -64,9 +64,15 @@ func TestRebaseControlsAndConflictEditor(t *testing.T) {
 	if button, ok := tt.Access("Continue Rebase"); !ok || !button.Disabled {
 		t.Fatal("continue was available with unresolved conflicts")
 	}
+	if !tt.HasText("Rebase stopped due to conflicts") {
+		t.Fatal("conflict notice was not distinguished from an Edit stop")
+	}
 	click("Skip Commit")
 	click("Cancel")
-	click(conflict.Path)
+	click("Resolve Conflicts")
+	if a.repo().mergeActive != conflict.Path || a.Model.Active().Working != conflict.Path {
+		t.Fatal("Resolve Conflicts did not focus the unmerged file and three-way editor")
+	}
 	if !tt.HasText("Rebased") || !tt.HasText("Replayed Commit") {
 		t.Fatal("rebase conflict sides are not identified")
 	}
@@ -74,10 +80,10 @@ func TestRebaseControlsAndConflictEditor(t *testing.T) {
 		if err := os.MkdirAll(out, 0755); err != nil {
 			t.Fatal(err)
 		}
-		writeScreenshot(t, tt, filepath.Join(out, "rebase-conflict-light.png"))
+		writeScreenshot(t, tt, filepath.Join(out, "f5-rebase-conflict-light.png"))
 		a.Layout.Dark = true
 		tt.Frame()
-		writeScreenshot(t, tt, filepath.Join(out, "rebase-conflict-dark.png"))
+		writeScreenshot(t, tt, filepath.Join(out, "f5-rebase-conflict-dark.png"))
 	}
 	click("Apply Replayed Commit Block")
 	click("Apply Changes")

@@ -28,6 +28,8 @@ func TestComparisonToolSnapshotRestoresFrozenRange(t *testing.T) {
 	s.split, s.sides[0].split = 42, 61
 	s.sides[0].draft = domain.ComparisonLogFilter{Message: "saved"}
 	a.run(applyComparisonFilters, commandTarget{tabID: s.tabID})
+	s.sides[0].draft.Author = "Top draft"
+	s.sides[1].draft.Path = "src/bottom.go"
 	a.repo().tabs[a.repo().active].pinned = true
 	saved := a.SessionSnapshot()
 	path := filepath.Join(t.TempDir(), "session.json")
@@ -68,6 +70,23 @@ func TestComparisonToolSnapshotRestoresFrozenRange(t *testing.T) {
 	}
 	if b.repo().tabs[b.repo().active].id != saved.Repositories[len(saved.Repositories)-1].ActiveTab {
 		t.Fatal("active tool tab lost")
+	}
+	tt := native.NewTester(b.View, 1440, 900)
+	if err := tt.Click("User topic"); err != nil {
+		t.Fatal(err)
+	}
+	if restored.sides[0].draft.Author != "Top draft" || !tt.Focused("Comparison author filter topic") {
+		t.Fatal("Restored User popup did not show the top draft")
+	}
+	tt.Key(0, native.KeyEscape)
+	if err := tt.Click("Paths main"); err != nil {
+		t.Fatal(err)
+	}
+	if restored.sides[1].draft.Path != "src/bottom.go" || !tt.Focused("Comparison path filter main") {
+		t.Fatal("Restored Paths popup did not show the bottom draft")
+	}
+	if len(comparisons) != 2 || restored.sides[1].comparison.Filter.Path != "" || restored.sides[0].comparison.Filter.Author != "" {
+		t.Fatal("Restored popup drafts submitted or changed an applied filter")
 	}
 }
 

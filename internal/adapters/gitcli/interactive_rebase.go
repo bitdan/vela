@@ -84,7 +84,7 @@ func (g *Executor) interactiveRebase(ctx context.Context, repo domain.Repository
 		return err
 	}
 	application.ReportTaskProgress(ctx, "Running interactive Rebase")
-	args := []string{"--interactive", "--merge", "--no-autostash", "--no-autosquash", "--no-rebase-merges"}
+	args := []string{"--interactive", "--merge", "--no-autostash", "--no-autosquash", "--no-rebase-merges", "--no-update-refs"}
 	if preview.Parent == "" {
 		args = append(args, "--root")
 	} else {
@@ -120,9 +120,7 @@ func prepareInteractiveRebasePlan(preview domain.CommitRewritePreview, steps []d
 	}
 	var todo strings.Builder
 	for _, step := range steps {
-		action := map[domain.InteractiveRebaseAction]string{
-			domain.RebasePick: "pick", domain.RebaseReword: "reword", domain.RebaseSquash: "squash", domain.RebaseFixup: "fixup", domain.RebaseDrop: "drop",
-		}[step.Action]
+		action := rebaseTodoAction(step.Action)
 		if action == "" {
 			return interactiveRebasePlan{}, errors.New("unsupported interactive Rebase action")
 		}
@@ -173,15 +171,19 @@ func rebaseTodoID(commit string, allowed []string) (string, error) {
 func expectedRebaseTodo(steps []domain.InteractiveRebaseStep, replay []string) []rebaseTodoEntry {
 	var expected []rebaseTodoEntry
 	for _, step := range steps {
-		action := map[domain.InteractiveRebaseAction]string{
-			domain.RebasePick: "pick", domain.RebaseReword: "reword", domain.RebaseSquash: "squash", domain.RebaseFixup: "fixup", domain.RebaseDrop: "drop",
-		}[step.Action]
-		expected = append(expected, rebaseTodoEntry{Action: action, Commit: step.Commit})
+		expected = append(expected, rebaseTodoEntry{Action: rebaseTodoAction(step.Action), Commit: step.Commit})
 	}
 	for index := len(replay) - 1; index >= 0; index-- {
 		expected = append(expected, rebaseTodoEntry{Action: "pick", Commit: replay[index]})
 	}
 	return expected
+}
+
+func rebaseTodoAction(action domain.InteractiveRebaseAction) string {
+	return map[domain.InteractiveRebaseAction]string{
+		domain.RebasePick: "pick", domain.RebaseReword: "reword", domain.RebaseEdit: "edit",
+		domain.RebaseSquash: "squash", domain.RebaseFixup: "fixup", domain.RebaseDrop: "drop",
+	}[action]
 }
 
 func parseRebaseTodo(todo string, allowed []string) ([]rebaseTodoEntry, error) {
@@ -192,8 +194,14 @@ func parseRebaseTodo(todo string, allowed []string) ([]rebaseTodoEntry, error) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) < 2 || (fields[0] != "pick" && fields[0] != "p" && fields[0] != "reword" && fields[0] != "r" &&
-			fields[0] != "squash" && fields[0] != "s" && fields[0] != "fixup" && fields[0] != "f" && fields[0] != "drop" && fields[0] != "d") {
+		if len(fields) < 2 {
+			return nil, errors.New("Git supplied an unsupported Rebase todo command")
+		}
+		action := map[string]string{
+			"pick": "pick", "p": "pick", "reword": "reword", "r": "reword", "edit": "edit", "e": "edit",
+			"squash": "squash", "s": "squash", "fixup": "fixup", "f": "fixup", "drop": "drop", "d": "drop",
+		}[fields[0]]
+		if action == "" {
 			return nil, errors.New("Git supplied an unsupported Rebase todo command")
 		}
 		matched := ""
@@ -207,10 +215,6 @@ func parseRebaseTodo(todo string, allowed []string) ([]rebaseTodoEntry, error) {
 		}
 		if matched == "" {
 			return nil, errors.New("Git supplied a commit outside the confirmed range")
-		}
-		action := map[string]string{"p": "pick", "r": "reword", "s": "squash", "f": "fixup", "d": "drop"}[fields[0]]
-		if action == "" {
-			action = fields[0]
 		}
 		entries = append(entries, rebaseTodoEntry{Action: action, Commit: matched})
 	}
@@ -329,7 +333,7 @@ func runRebaseRecoveryMessage(plan interactiveRebasePlan, target string) error {
 	entry := plan.Final[index]
 	commit := entry.Commit
 	switch entry.Action {
-	case "pick":
+	case "pick", "edit":
 		return os.WriteFile(target, []byte(plan.Original[commit]), 0600)
 	case "reword":
 		message, found := plan.Reword[commit]
@@ -338,6 +342,17 @@ func runRebaseRecoveryMessage(plan interactiveRebasePlan, target string) error {
 		}
 		return os.WriteFile(target, []byte(message), 0600)
 	case "squash":
+		// An Edit can replace one commit with several or change its message.
+		// Git's prepared message reflects the actual commits being combined.
+		for previous := index - 1; previous >= 0; previous-- {
+			action := plan.Final[previous].Action
+			if action == "edit" {
+				return nil
+			}
+			if action == "pick" || action == "reword" {
+				break
+			}
+		}
 		message := interactiveRebaseMessageBefore(plan, index)
 		if message == "" {
 			return errors.New("Squash has no preceding confirmed commit message")

@@ -71,6 +71,7 @@ const (
 	CheckoutUpdate
 	RenameRemote
 	EditRemoteURLs
+	SplitRebaseCommit
 )
 
 // SequencerState identifies the paused cherry-pick or revert and its recovery metadata.
@@ -85,9 +86,22 @@ const MaxSequenceRecovery = 100
 
 type RebaseState struct {
 	Branch, Original, Onto, Stopped, Step string
+	// EditHead is the applied commit recorded by Git's amend marker. Stopped
+	// identifies the original todo commit and can differ after a replay.
+	EditHead, EditSubject string
 }
 
 func (r RebaseState) Active() bool { return r.Original != "" }
+
+func (r RebaseState) Editing() bool { return r.Active() && r.EditHead != "" }
+
+const (
+	RebaseEditChangedReason    = "Commit already changed since the stop"
+	RebaseEditSplitDirtyReason = "Split Commit requires clean tracked files and Index"
+	RebaseEditContinueReason   = "Commit or shelve changes before continuing"
+	RebaseEditPushReason       = "Finish or abort the rebase before pushing"
+	RebaseEditOperationReason  = "Finish or abort the rebase before changing HEAD"
+)
 
 type MergeConflict struct {
 	Path, Base, Current, Incoming string
@@ -138,6 +152,7 @@ type InteractiveRebaseAction string
 const (
 	RebasePick   InteractiveRebaseAction = "Pick"
 	RebaseReword InteractiveRebaseAction = "Reword"
+	RebaseEdit   InteractiveRebaseAction = "Edit"
 	RebaseSquash InteractiveRebaseAction = "Squash"
 	RebaseFixup  InteractiveRebaseAction = "Fixup"
 	RebaseDrop   InteractiveRebaseAction = "Drop"

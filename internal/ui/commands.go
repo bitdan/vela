@@ -74,6 +74,8 @@ type commandTarget struct {
 	tabID             string
 	preview           bool
 	source            string
+	refOID            string
+	comparisonSource  string
 	file              domain.File
 	editorState       *editor.State
 }
@@ -91,8 +93,10 @@ var commands = map[commandID]string{
 	previewShelfHunks: "Choose Shelf Hunks", toggleShelfHunk: "Toggle Shelf Hunk", wholeShelfFile: "Restore Whole Shelved File",
 	applyComparisonFilters: "Apply Comparison Filters", clearComparisonFilters: "Clear Comparison Filters",
 	toggleShelfFile: "Toggle Unshelve File", selectShelfAll: "Select All Unshelve Files", clearShelfSelection: "Clear Unshelve File Selection",
-	toggleImportedFile: "Toggle Imported Patch File", toggleImportedHunk: "Toggle Imported Patch Hunk", selectImportedAll: "Select All Imported Hunks", clearImportedSelection: "Clear Imported Hunk Selection", toggleImportedReverse: "Reverse Imported Patch",
-	configureSigning:      "Configure GPG Key…",
+	toggleImportedFile: "Toggle Imported Patch File", toggleImportedHunk: "Toggle Imported Patch Hunk", selectImportedAll: "Select All Imported Hunks", clearImportedSelection: "Clear Imported Hunk Selection", toggleImportedReverse: "Reverse Imported Patch", toggleImportedThreeWay: "Apply with 3-way merge",
+	browseImportedPatch: "Browse…", toggleImportedDiff: "Show Imported Patch Diff", resolveImportedPatchConflicts: "Resolve in Changes",
+	configureSigning:     "Configure GPG Key…",
+	commitMessageHistory: "Commit Message History", showCommitOptions: "Show Commit Options",
 	confirmCommitWarnings: "Commit Anyway", cancelCommitWarnings: "Cancel Commit Warnings",
 	showTasks: "Task Center", cancelSelectedTask: "Cancel Selected Task", clearTaskHistory: "Clear Completed Tasks",
 	importPatch: "Import Patch…", previewImportedPatch: "Preview Imported Patch", applyImportedPatch: "Apply Imported Patch",
@@ -117,7 +121,9 @@ var commands = map[commandID]string{
 	startBisect:          "Start Bisect…", bisectGood: "Mark Good", bisectBad: "Mark Bad", bisectSkip: "Skip Candidate", resetBisect: "End Bisect…", showBisectCandidate: "Show Candidate in Log",
 	dropStash: "Drop Stash…", removeWorktree: "Remove Worktree…", openWorktree: "Open Worktree",
 	selectBranch: "Inspect Branch", selectCommit: "Inspect Commit",
-	showSearch: "Search Everywhere", showSearchActions: "Search Actions", toggleBranches: "Toggle Branches", toggleDetails: "Toggle Commit Details",
+	focusLogText: "Focus Log Text Filter", goToLogRef: "Go To Hash/Branch/Tag",
+	focusBranchSearch: "Search Branches",
+	showSearch:        "Search Everywhere", showSearchActions: "Search Actions", toggleBranches: "Toggle Branches", toggleDetails: "Toggle Commit Details",
 	goToFile: "Go to File", showRecentFiles: "Recent Files", focusProject: "Project Navigation",
 	toggleMainMenu:      "Main menu",
 	expandBranchFolders: "Expand Branch Folders", collapseBranchFolders: "Collapse Branch Folders",
@@ -128,6 +134,10 @@ var commands = map[commandID]string{
 	commitAndPush: "Commit and Push…", stageChanges: "Stage Changes", unstageChanges: "Unstage Changes",
 	continueMerge: "Continue Merge", abortMerge: "Abort Merge", acceptCurrent: "Accept Current", acceptIncoming: "Accept Incoming", markResolved: "Mark Resolved",
 	continueRebase: "Continue Rebase", skipRebase: "Skip Commit", abortRebase: "Abort Rebase",
+	splitRebaseCommit:        "Split Commit",
+	confirmInteractiveRebase: "Start Rebasing", cancelInteractiveRebase: "Cancel Rebase", refreshInteractiveRebase: "Refresh Rebase Preview",
+	moveRebaseUp: "Move Rebase Commit Up", moveRebaseDown: "Move Rebase Commit Down", resetRebasePlan: "Reset Rebase Plan",
+	rebasePick: "Pick", rebaseEdit: "Stop to Edit", rebaseReword: "Reword", rebaseSquash: "Squash", rebaseFixup: "Fixup", rebaseDrop: "Drop",
 	continueSequence: "Continue Operation", skipSequence: "Skip Current Commit", abortSequence: "Abort Operation",
 	openMergeEditor: "Resolve in Merge Editor", previousConflict: "Previous Conflict", nextConflict: "Next Conflict",
 	applyCurrentBlock: "Apply Current Block", applyIncomingBlock: "Apply Incoming Block", saveMergeResult: "Apply Changes",
@@ -135,6 +145,16 @@ var commands = map[commandID]string{
 }
 
 func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
+	repository := a.Model.Active().Repository
+	if target.refOID != "" && comparisonRefOID(repository, target.source) != target.refOID {
+		return "Reference changed. Reopen the selector to refresh it"
+	}
+	if (id == compareCurrentBranch || id == missingBranchCommits) && isCurrentComparisonRef(repository, target.source) {
+		return "Already on the selected branch"
+	}
+	if reason := a.stoppedRebaseCommandReason(id, target); reason != "" {
+		return reason
+	}
 	if isLineHistoryCommand(id) {
 		return a.lineHistoryDisabled(id, target)
 	}
@@ -153,7 +173,7 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	if isInteractiveRebaseCommand(id) {
 		return a.interactiveRebaseDisabled(id, target)
 	}
-	if a.interactiveRebase != nil && id != selectRepo && id != cancelGitTask {
+	if a.interactiveRebase != nil && id != selectRepo && id != cancelGitTask && id != copyHash {
 		return "Finish or close Interactive Rebase first"
 	}
 	if a.squash != nil && id != selectRepo && id != cancelGitTask {
@@ -170,6 +190,19 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	}
 	if id == configureSigning {
 		return a.disabledFor(showSettings, target)
+	}
+	if id == showCommitOptions {
+		return a.disabledFor(showSettings, target)
+	}
+	if id == commitMessageHistory {
+		s := a.Model.Active()
+		if a.repositoryWrite == s.Repository.Root && s.Repository.Root != "" {
+			return "Wait for the current Git operation to finish"
+		}
+		if !slices.ContainsFunc(s.Repository.History, func(entry domain.Commit) bool { return strings.TrimSpace(commitHistoryMessage(entry)) != "" }) {
+			return "No commit messages in loaded history"
+		}
+		return ""
 	}
 	if id == confirmCommitWarnings || id == cancelCommitWarnings {
 		return a.commitWarningDisabled(id)
@@ -203,6 +236,9 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	}
 	if isBranchComparisonCommand(id) && (a.Model.Active().Repository.Root != "" || !isBranchComparisonEntry(id)) {
 		return a.branchComparisonDisabled(id, target)
+	}
+	if id == compareBranch {
+		return a.fileRefComparisonDisabled(target)
 	}
 	if id == openDemo || id == leaveDemo {
 		if a.repositoryWrite != "" || a.repositoryOperation != nil || a.repositoryClone != nil || a.repositoryInit != nil {
@@ -324,7 +360,7 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 		case newBranch, checkoutBranch, checkoutRebase, checkoutUpdate, fetch, pull, push, updateBranch, updateProject,
 			addRemote, editRemote, removeRemote, renameRemote, editRemoteURLs,
 			renameBranch, deleteBranch, newTag,
-			mergeBranch, continueMerge, abortMerge, rebaseBranch, continueRebase, skipRebase, abortRebase, acceptCurrent, acceptIncoming, markResolved,
+			mergeBranch, continueMerge, abortMerge, rebaseBranch, continueRebase, skipRebase, abortRebase, splitRebaseCommit, acceptCurrent, acceptIncoming, markResolved,
 			cherryPick, revertCommit, continueSequence, skipSequence, abortSequence, resetRevision, stashChanges, unstashChanges, dropStash,
 			newWorktree, showWorktrees, removeWorktree, startBisect, bisectGood, bisectBad, bisectSkip, resetBisect, createBisectWorktree:
 			return a.repositoryOperationDisabled(id, target)
@@ -422,6 +458,9 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 	if a.disabledFor(id, target) != "" {
 		return
 	}
+	if target.refOID != "" {
+		a.refPicker = nil
+	}
 	if isSquashCommand(id) {
 		if rewriteEntryCommand(id) {
 			a.openCommitRewrite(id, target)
@@ -465,6 +504,17 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 	case importPatch:
 		a.choosePatchSource()
 		return
+	case browseImportedPatch:
+		a.browsePatchImport()
+		return
+	case toggleImportedDiff:
+		if a.patchImport != nil {
+			a.patchImport.showDiff = !a.patchImport.showDiff
+		}
+		return
+	case resolveImportedPatchConflicts:
+		a.resolvePatchImportConflicts()
+		return
 	case previewImportedPatch:
 		a.previewPatchImport()
 		return
@@ -478,6 +528,10 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 	}
 	if isBranchComparisonCommand(id) && (a.Model.Active().Repository.Root != "" || !isBranchComparisonEntry(id)) {
 		a.runBranchComparison(id, target)
+		return
+	}
+	if id == compareBranch {
+		a.runFileRefComparison(target)
 		return
 	}
 	if id == openDemo {
@@ -522,6 +576,11 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.requestSourceReload(target)
 		return
 	case openMergeEditor:
+		if _, ok := findMergeConflict(a.Model.Active().Repository, target.file.Path); ok {
+			a.Model.Active().Working = target.file.Path
+			a.repo().commitSource = "working"
+			a.repo().locateSelected = true
+		}
 		a.loadMergeEditor(target.file.Path)
 		return
 	case previousConflict, nextConflict, applyCurrentBlock, applyIncomingBlock, saveMergeResult, closeMergeEditor:
@@ -548,7 +607,7 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		case newBranch, checkoutBranch, checkoutRebase, checkoutUpdate, fetch, pull, push, updateBranch, updateProject,
 			addRemote, editRemote, removeRemote, renameRemote, editRemoteURLs,
 			renameBranch, deleteBranch, newTag,
-			mergeBranch, continueMerge, abortMerge, rebaseBranch, continueRebase, skipRebase, abortRebase, acceptCurrent, acceptIncoming, markResolved,
+			mergeBranch, continueMerge, abortMerge, rebaseBranch, continueRebase, skipRebase, abortRebase, splitRebaseCommit, acceptCurrent, acceptIncoming, markResolved,
 			cherryPick, revertCommit, continueSequence, skipSequence, abortSequence, resetRevision, stashChanges, unstashChanges, dropStash,
 			newWorktree, showWorktrees, removeWorktree, startBisect, bisectGood, bisectBad, bisectSkip, resetBisect, createBisectWorktree:
 			a.openRepositoryOperation(id, target)
@@ -633,14 +692,20 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.repo().branchOutline().resetOpen(id == expandBranchFolders)
 	case showChangesToParents:
 		a.repo().hideChangesToParents = !a.repo().hideChangesToParents
-		a.Model.Active().Historical = ""
+		*a.mainLogHistorical() = ""
 		a.repo().fileIndex = -1
 	case clearLogFilters:
 		r := a.repo()
 		r.logExcludeRef = ""
 		r.logHideRoot = false
-		r.logQuery, r.logAuthor, r.logRef, r.logPath, r.logHistoryPath = "", "", "", "", ""
+		r.logQuery, r.logHistoryPath = "", ""
+		r.logBranches, r.logUsers, r.logPaths = nil, nil, nil
 		r.logDate = logDateRange{}
+		textChanged := r.logText.filter.Text != ""
+		a.applyLogText(false)
+		if !textChanged {
+			a.restartLogTextQuery()
+		}
 	case groupDirectory, groupRepository, groupModule:
 		a.repo().commitGroup = id
 	case showIgnored:
@@ -716,14 +781,17 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.run(clearLogFilters, commandTarget{})
 		r := a.repo()
 		if id != fileHistory {
-			r.logRef = target.source
+			r.logBranches = []string{target.source}
 		}
 		if id == missingBranchCommits {
 			r.logExcludeRef = a.Model.Active().Repository.CurrentBranch
 		} else if a.Model.Active().Repository.Root != "" {
 			r.logHistoryPath = target.file.Path
 		} else {
-			r.logPath = target.file.Path
+			r.logPaths = []string{target.file.Path}
+		}
+		if a.Model.Active().Repository.Root != "" {
+			a.restartLogTextQuery()
 		}
 		a.run(showLog, commandTarget{})
 	case openRevision:
@@ -735,7 +803,9 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		}
 		a.queueClipboard(value, "")
 	case goParent, goChild:
-		a.run(clearLogFilters, commandTarget{})
+		if !a.searchingMainLog() {
+			a.run(clearLogFilters, commandTarget{})
+		}
 		r := a.repo()
 		a.run(selectCommit, target)
 		r.logScroll = true
@@ -746,8 +816,26 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.tasksOpen = false
 		a.repo().consoleOpen = id == toggleConsole
 		a.Layout.HideGit = false
+	case focusLogText, goToLogRef:
+		a.run(showLog, commandTarget{})
+		r := a.repo()
+		if id == focusLogText {
+			r.logSearchFocus = true
+		} else {
+			open := !r.logText.goToOpen
+			r.logText.goToText, r.logText.goToError = "", ""
+			a.closeLogFilterPopups()
+			r.logText.goToOpen = open
+		}
+	case focusBranchSearch:
+		a.run(showLog, commandTarget{})
+		a.Layout.HideBranches = false
+		a.repo().branchSearchFocus = true
 	case showSettings:
 		a.openSettings()
+	case showCommitOptions:
+		a.openSettings()
+		a.settings.page = "Commit"
 	case refreshLog:
 		a.Model.Active().HistoryState = application.HistoryReady
 		a.record("Refreshed mock history")
@@ -757,6 +845,9 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.openSearch(searchActions)
 	case toggleMainMenu:
 		a.mainMenuExpanded = !a.mainMenuExpanded
+		if a.refPicker != nil && a.refPicker.file == "" {
+			a.refPicker = nil
+		}
 	case manageRemotes:
 		a.openRemotes()
 	case initializeRepository:
@@ -810,13 +901,7 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.Model.Active().Branch = target.source
 		a.status = "Selected branch " + target.source
 	case selectCommit:
-		s, r := a.Model.Active(), a.repo()
-		if s.Commit != target.index {
-			stopRead(&a.repositoryFileRead)
-			s.Commit = target.index
-			s.Historical, r.fileIndex = "", -1
-			r.files.List = ui.ListState{}
-		}
+		a.selectMainLogCommit(target.index)
 	case toggleGit:
 		a.Layout.HideGit = !a.Layout.HideGit
 	case toggleCommit:
