@@ -137,6 +137,7 @@ func (a *Workspace) installRepository(repo domain.Repository) int {
 		view.historyHideDetails, view.historyPreview = oldView.historyHideDetails, oldView.historyPreview
 		view.logQuery, view.logBranches, view.logUsers, view.logPaths = oldView.logQuery, oldView.logBranches, oldView.logUsers, oldView.logPaths
 		view.logFavorites, view.logRecentBranches, view.logRecentUsers, view.logRecentPaths = oldView.logFavorites, oldView.logRecentBranches, oldView.logRecentUsers, oldView.logRecentPaths
+		view.recentCheckouts = refPickerRecentCheckouts(oldView.recentCheckouts, previous.Repository, repo)
 		view.logText.filter, view.logText.recent, view.logText.selected = oldView.logText.filter, oldView.logText.recent, oldView.logText.selected
 		view.logText.appliedDraft = oldView.logText.appliedDraft
 		view.logText.pending = mainLogQueryActive(repo.Root, &view)

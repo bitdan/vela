@@ -40,19 +40,20 @@ func logColumnsMenu(m *ui.Menu, v *logViewOptions) {
 
 func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 	r, repo := a.repo(), a.Model.Active().Repository
-	var branchAnchor, userAnchor, pathsAnchor, goToAnchor ui.Element
+	var anchors [logFilterCount]ui.Element
+	var goToAnchor ui.Element
 	var latest time.Time
 	if len(repo.History) != 0 {
 		latest = repo.History[0].Timestamp
 	}
-	filters := []logFilterControl{
-		{name: "Branch", value: logBranchValuesLabel(r.logBranches), menu: a.logBranchMenu, clear: func() { a.selectLogBranches(nil) }},
-		{name: "User", value: logUsersLabel(r.logUsers), menu: func(m *ui.Menu, button ui.Element) { a.logUserMenu(m, button) }, clear: func() { a.selectLogUsers(nil) }},
-		{name: "Date", value: r.logDate.preset, menu: func(m *ui.Menu, button ui.Element) { a.logDateMenu(m, button, latest) }, clear: func() {
+	filters := [logFilterCount]logFilterControl{
+		logBranchFilter: {kind: logBranchFilter, value: logBranchValuesLabel(r.logBranches), clear: func() { a.selectLogBranches(nil) }},
+		logUserFilter:   {kind: logUserFilter, value: logUsersLabel(r.logUsers), clear: func() { a.selectLogUsers(nil) }},
+		logDateFilter: {kind: logDateFilter, value: r.logDate.label(latest), clear: func() {
 			r.logDate = logDateRange{}
 			a.applyMainLogFilterSelection()
 		}, disabled: latest.IsZero(), tooltip: logDateTooltip(latest)},
-		{name: "Paths", value: logPathsLabel(r.logPaths), menu: a.logPathsMenu, clear: func() { a.selectLogPaths(nil) }},
+		logPathsFilter: {kind: logPathsFilter, value: logPathsLabel(r.logPaths), clear: func() { a.selectLogPaths(nil) }},
 	}
 	const rightWidth = 4*logActionSize + 3*logToolbarGap
 	searchWidth := min(float32(logSearchMinWidth), width-logActionSize-logToolbarGap)
@@ -95,27 +96,22 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 			menuOpen = a.mainLogSearchField(c, p, searchWidth)
 		}
 		for _, filter := range filters[:shown] {
-			button := filter.button(c, p)
+			open := r.logFilterMenu != nil && r.logFilterMenu.kind == filter.kind
+			button := filter.button(c, p).Expanded(open).Role(ui.RoleDisclosure).
+				OnClick(func() { a.openLogFilterMenu(filter.kind) })
+			if open {
+				button.Background(p.theme.Accent)
+			}
 			if filter.disabled {
 				button.Disabled(true)
 			}
 			if filter.tooltip != "" {
 				button.Tooltip(filter.tooltip)
 			}
-			if toolbarPopoverMenu(button, p, func(m *ui.Menu) {
-				filter.clearMenu(m, button)
-				filter.menu(m, button)
-			}) {
-				menuOpen = true
+			if filter.value != "" {
+				button.OnShortcut(0, ui.KeyDelete, filter.clear)
 			}
-			switch filter.name {
-			case "Branch":
-				branchAnchor = button
-			case "User":
-				userAnchor = button
-			case "Paths":
-				pathsAnchor = button
-			}
+			anchors[filter.kind] = button
 		}
 		if showSort {
 			button := commitIcon(c, logSortIcon, "Log Sort").Tooltip("Sort and graph options")
@@ -125,14 +121,9 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 			button := logCompactIcon(c, p, "More Log Actions", logOverflowGlyph).Tooltip("More Log Actions")
 			if toolbarPopoverMenu(button, p, func(m *ui.Menu) {
 				for _, filter := range filters[shown:] {
-					if filter.disabled {
-						m.Item(filter.name).Disabled(true).Tooltip(filter.tooltip)
-						continue
+					if m.Item(filter.kind.title()).Disabled(filter.disabled).Tooltip(filter.tooltip).Chosen() {
+						button.SetChanged().OnChange(func() { a.openLogFilterMenu(filter.kind) })
 					}
-					m.Submenu(filter.name, func(sub *ui.Menu) {
-						filter.clearMenu(sub, button)
-						filter.menu(sub, button)
-					})
 				}
 				if !showSort {
 					m.Submenu("Log Sort", func(sub *ui.Menu) { a.logSortMenu(sub, button) })
@@ -147,14 +138,8 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 			}) {
 				menuOpen = true
 			}
-			if !branchAnchor.Valid() {
-				branchAnchor = button
-			}
-			if !userAnchor.Valid() {
-				userAnchor = button
-			}
-			if !pathsAnchor.Valid() {
-				pathsAnchor = button
+			for _, filter := range filters[shown:] {
+				anchors[filter.kind] = button
 			}
 			goToAnchor = button
 			if compactSearch {
@@ -181,12 +166,12 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 		if menuOpen {
 			a.closeLogFilterPopups()
 		}
-		selectorAnchor := branchAnchor
-		if r.logSelector != nil && r.logSelector.kind == logUserSelector {
-			selectorAnchor = userAnchor
+		if menu := r.logFilterMenu; menu != nil {
+			a.logFilterMenuPopover(c, p, anchors[menu.kind], filters[menu.kind], latest)
 		}
-		a.logValueSelectorPopover(c, p, selectorAnchor)
-		a.logPathEditorPopover(c, p, pathsAnchor)
+		if editor := r.logFilterEditor; editor != nil {
+			a.logFilterEditorPopover(c, p, anchors[editor.kind])
+		}
 		a.logPathChooserDialog(c, p)
 		a.logDateDialog(c, p, latest)
 		a.logGoToPopover(c, goToAnchor)
@@ -194,18 +179,18 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 }
 
 type logFilterControl struct {
-	name, value string
-	menu        func(*ui.Menu, ui.Element)
-	clear       func()
-	disabled    bool
-	tooltip     string
+	kind     logFilterKind
+	value    string
+	clear    func()
+	disabled bool
+	tooltip  string
 }
 
 func (f logFilterControl) title() string {
 	if f.value != "" {
-		return f.name + ":"
+		return f.kind.title() + ":"
 	}
-	return f.name
+	return f.kind.title()
 }
 
 func logTextWidth(c *ui.Context, text string) float32 {
@@ -227,28 +212,23 @@ func (f logFilterControl) width(c *ui.Context) float32 {
 
 func (f logFilterControl) button(c *ui.Context, p tokens) ui.Element {
 	var button ui.Element
-	ui.Row(c.Key(f.name)).Height(logActionSize).Width(f.width(c)).Shrink(0).AlignItems(ui.Center).Children(func() {
-		button = flatToolButtonBase(c, f.name).Height(logActionSize).Gap(logToolbarGap).Grow(1).MinWidth(0).
+	name := f.kind.title()
+	ui.Row(c.Key(name)).Height(logActionSize).Width(f.width(c)).Shrink(0).AlignItems(ui.Center).Children(func() {
+		button = flatToolButtonBase(c, name).Height(logActionSize).Gap(logToolbarGap).Grow(1).MinWidth(0).
 			Children(func() {
 				ui.Text(c, f.title()).SingleLine().Shrink(0)
 				if f.value == "" {
 					ui.Icon(c, logChevronGlyph).Size(logToolbarIconSize, logToolbarIconSize).TextColor(p.theme.TextMuted)
 				} else {
-					ui.Text(c, f.value).Label("Active " + f.name + " filter").Width(f.valueWidth(c)).
+					ui.Text(c, f.value).Label("Active " + name + " filter").Width(f.valueWidth(c)).
 						SingleLine().Ellipsis("…").Tooltip(f.value)
 				}
 			})
 		if f.value != "" {
-			logCompactIcon(c, p, "Clear "+f.name+" filter", logClearGlyph).Tooltip("Clear " + f.name + " filter").OnClick(f.clear)
+			logCompactIcon(c, p, "Clear "+name+" filter", logClearGlyph).Tooltip("Clear " + name + " filter").OnClick(f.clear)
 		}
 	})
 	return button
-}
-
-func (f logFilterControl) clearMenu(m *ui.Menu, button ui.Element) {
-	if f.value != "" && m.Item("Clear "+f.name+" filter").Chosen() {
-		button.SetChanged().OnChange(f.clear)
-	}
 }
 
 func (a *Workspace) logToolbarAction(c *ui.Context, id commandID, label string, target commandTarget) {

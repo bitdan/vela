@@ -14,10 +14,9 @@ func TestIDEAToolbars(t *testing.T) {
 	if err := tt.Click("Current branch"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.Focused("Search for branches") {
-		t.Fatal("branch search did not take focus")
+	if !tt.Focused("Reference choices") {
+		t.Fatal("branch reference tree did not take focus")
 	}
-	tt.Key(0, native.KeyDown)
 	tt.Key(native.Shift, native.KeyF10)
 	if !slices.Contains(tt.Menu(), "Show Diff with Working Tree") || !slices.Contains(tt.Menu(), "Update") {
 		t.Fatalf("branch menu: %v", tt.Menu())

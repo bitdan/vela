@@ -40,6 +40,9 @@ func (a *Workspace) ensureLogFilterData() {
 		r.logFilterData = data
 		r.logFilterDataLoaded = true
 		r.logFilterDataMessage = ""
+		if chooser := r.logPathChooser; chooser != nil {
+			chooser.loadPaths(a.repositoryLogPaths())
+		}
 	})
 }
 

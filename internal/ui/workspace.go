@@ -74,10 +74,11 @@ type repoView struct {
 	logDate                                           logDateRange
 	datePicker                                        logDatePicker
 	logSearchFocus, logHideRoot                       bool
-	logSelector                                       *logValueSelector
-	logPathEditor                                     *logPathEditorState
+	logFilterMenu                                     *logFilterMenuState
+	logFilterEditor                                   *logFilterEditorState
 	logPathChooser                                    *logPathChooserState
 	logFavorites                                      map[string]bool
+	recentCheckouts                                   []string
 	logRecentBranches                                 [][]string
 	logRecentUsers                                    [][]domain.CommitLogUser
 	logRecentPaths                                    [][]string
@@ -133,6 +134,7 @@ type Workspace struct {
 	CheckRepositoryRemote           func(context.Context, domain.Repository, application.BackgroundRemotePolicy, func(application.BackgroundRemoteResult, error))
 	branchComparison                *branchComparisonDialog
 	refPicker                       *refPickerState
+	refPickerOptions                refPickerOptions
 	ReadRepositoryComparison        func(context.Context, domain.Repository, string, string, func(domain.RevisionComparison, error))
 	ReadRepositoryBranchPair        func(context.Context, domain.Repository, string, string, bool, func(domain.RevisionComparison, error))
 	ReadRepositoryComparisonCommits func(context.Context, string, domain.RevisionComparison, int, int, func(domain.CommitLogPage, error))

@@ -11,16 +11,13 @@ import (
 	"vela/internal/domain"
 )
 
-type logPathEditorState struct {
-	text, message string
-}
-
 type logPathChooserState struct {
 	selected    map[string]bool
 	children    map[string][]string
 	directories map[string]bool
 	outline     ui.OutlineState[string]
 	index       int
+	message     string
 }
 
 func logPathsLabel(paths []string) string {
@@ -30,7 +27,7 @@ func logPathsLabel(paths []string) string {
 	if len(paths) == 1 {
 		return paths[0]
 	}
-	return paths[0] + " + " + strconv.Itoa(len(paths)-1)
+	return slices.Min(paths) + " + " + strconv.Itoa(len(paths)-1)
 }
 
 func logPathSelected(scopes []string, name string) bool {
@@ -46,32 +43,6 @@ func (a *Workspace) selectLogPaths(values []string) {
 		r.logRecentPaths = rememberLogGroup(r.logRecentPaths, values)
 	}
 	a.applyMainLogFilterSelection()
-}
-
-func (a *Workspace) logPathsMenu(m *ui.Menu, button ui.Element) {
-	r := a.repo()
-	deferMenuAction := func(action func()) { button.SetChanged().OnChange(action) }
-	if m.Item("Select…").Chosen() {
-		deferMenuAction(a.openLogPathEditor)
-	}
-	if m.Item("Select in Tree…").Chosen() {
-		deferMenuAction(a.openLogPathChooser)
-	}
-	if len(r.logRecentPaths) != 0 {
-		m.Separator()
-		m.Item("Recent").Disabled(true)
-		for _, recent := range r.logRecentPaths {
-			values := slices.Clone(recent)
-			if m.Item(logPathsLabel(values)).Chosen() {
-				deferMenuAction(func() { a.selectLogPaths(values) })
-			}
-		}
-	}
-}
-
-func (a *Workspace) openLogPathEditor() {
-	a.closeLogFilterPopups()
-	a.repo().logPathEditor = &logPathEditorState{text: strings.Join(a.repo().logPaths, "\n")}
 }
 
 func parseLogPathEditor(text string) []string {
@@ -92,42 +63,6 @@ func parseLogPathEditor(text string) []string {
 	return paths
 }
 
-func (a *Workspace) applyLogPathEditor() {
-	r, editor := a.repo(), a.repo().logPathEditor
-	if editor == nil {
-		return
-	}
-	paths := parseLogPathEditor(editor.text)
-	if err := application.ValidateCommitLogFilters(domain.CommitLogSnapshot{Paths: paths}); err != nil {
-		editor.message = err.Error()
-		return
-	}
-	r.logPathEditor = nil
-	a.selectLogPaths(paths)
-}
-
-func (a *Workspace) logPathEditorPopover(c *ui.Context, p tokens, anchor ui.Element) {
-	r, editor := a.repo(), a.repo().logPathEditor
-	if editor == nil {
-		return
-	}
-	open := true
-	ui.PopoverBase(c, anchor, &open, func(panel ui.Element) {
-		logFilterPopoverPanel(panel, p, logFilterPopupWidth, "Paths filter editor").Children(func() {
-			ui.TextArea(c, &editor.text).Height(logFilterEditorHeight).FillWidth().Label("Filter by path").Placeholder("Repository-relative paths, one per line").AutoFocus()
-			ui.Text(c, "One path per line · Ctrl+Enter to apply").FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted)
-			if editor.message != "" {
-				ui.Text(c, editor.message).FillWidth().TextColor(p.theme.Danger)
-			}
-			logFilterApplyButtons(c, "Paths", func() { r.logPathEditor = nil }, a.applyLogPathEditor)
-			panel.OnShortcut(ui.Cmd, ui.KeyEnter, a.applyLogPathEditor)
-		})
-	})
-	if !open {
-		r.logPathEditor = nil
-	}
-}
-
 func (a *Workspace) repositoryLogPaths() []string {
 	r, repo := a.repo(), a.Model.Active().Repository
 	paths := slices.Clone(r.logFilterData.Paths)
@@ -142,12 +77,18 @@ func (a *Workspace) repositoryLogPaths() []string {
 
 func (a *Workspace) openLogPathChooser() {
 	a.closeLogFilterPopups()
-	a.ensureLogFilterData()
-	paths := a.repositoryLogPaths()
-	chooser := &logPathChooserState{selected: make(map[string]bool), children: make(map[string][]string), directories: make(map[string]bool), index: -1}
+	chooser := &logPathChooserState{selected: make(map[string]bool), index: 0}
 	for _, selected := range a.repo().logPaths {
 		chooser.selected[selected] = true
 	}
+	a.repo().logPathChooser = chooser
+	chooser.loadPaths(a.repositoryLogPaths())
+	a.ensureLogFilterData()
+}
+
+func (chooser *logPathChooserState) loadPaths(paths []string) {
+	previous := chooser.directories
+	chooser.children, chooser.directories = make(map[string][]string), make(map[string]bool)
 	addChild := func(parent, child string) {
 		if !slices.Contains(chooser.children[parent], child) {
 			chooser.children[parent] = append(chooser.children[parent], child)
@@ -183,45 +124,49 @@ func (a *Workspace) openLogPathChooser() {
 		})
 	}
 	for directory := range chooser.directories {
-		if !strings.Contains(directory, "/") || slices.ContainsFunc(a.repo().logPaths, func(selected string) bool {
-			return selected == directory || strings.HasPrefix(selected, directory+"/")
-		}) {
+		if previous[directory] {
+			continue
+		}
+		open := !strings.Contains(directory, "/")
+		for selected := range chooser.selected {
+			open = open || selected == directory || strings.HasPrefix(selected, directory+"/")
+		}
+		if open {
 			chooser.outline.Open.Add(directory)
 		}
 	}
-	a.repo().logPathChooser = chooser
 }
 
-func logPathCheckState(chooser *logPathChooserState, name string) ui.CheckState {
+func logPathCheckState(chooser *logPathChooserState, name string) (state ui.CheckState, covered bool) {
 	for selected := range chooser.selected {
-		if name == selected || strings.HasPrefix(name, selected+"/") {
-			return ui.CheckOn
+		if strings.HasPrefix(name, selected+"/") {
+			return ui.CheckOn, true
 		}
+	}
+	if chooser.selected[name] {
+		return ui.CheckOn, false
 	}
 	if chooser.directories[name] {
 		for selected := range chooser.selected {
 			if strings.HasPrefix(selected, name+"/") {
-				return ui.CheckMixed
+				return ui.CheckMixed, false
 			}
 		}
 	}
-	return ui.CheckOff
+	return ui.CheckOff, false
 }
 
 func setLogPathChecked(chooser *logPathChooserState, name string, checked bool) {
-	if checked {
-		for selected := range chooser.selected {
-			if strings.HasPrefix(selected, name+"/") || strings.HasPrefix(name, selected+"/") {
-				delete(chooser.selected, selected)
-			}
-		}
-		chooser.selected[name] = true
-		return
-	}
+	chooser.message = ""
 	for selected := range chooser.selected {
-		if selected == name || strings.HasPrefix(selected, name+"/") || strings.HasPrefix(name, selected+"/") {
+		if strings.HasPrefix(selected, name+"/") {
 			delete(chooser.selected, selected)
 		}
+	}
+	if checked {
+		chooser.selected[name] = true
+	} else {
+		delete(chooser.selected, name)
 	}
 }
 
@@ -230,35 +175,65 @@ func (a *Workspace) logPathChooserDialog(c *ui.Context, p tokens) {
 	if chooser == nil {
 		return
 	}
+	apply := func() {
+		if r.logPathChooser != chooser || len(chooser.selected) == 0 {
+			return
+		}
+		var paths []string
+		for selected := range chooser.selected {
+			paths = append(paths, selected)
+		}
+		slices.Sort(paths)
+		if err := application.ValidateCommitLogFilters(domain.CommitLogSnapshot{Paths: paths}); err != nil {
+			chooser.message = err.Error()
+			return
+		}
+		r.logPathChooser = nil
+		a.selectLogPaths(paths)
+	}
 	open := true
-	ui.DialogBase(c, &open, func(_, panel ui.Element) {
-		panel.Width(logPathChooserWidth).Column().Background(p.panel).Border(logSearchContentInset, p.theme.Border).
+	ui.DialogBase(c.Key(chooser), &open, func(_, panel ui.Element) {
+		panel.Width(logPathTreeWidth+2*inset).Column().Background(p.panel).Border(popupBorder, p.theme.Border).
 			Radius(logToolbarRadius).Label("Select Paths to Filter by").Children(func() {
 			heading(c, p, "Select Paths to Filter by", "")
-			ui.Column(c).FillWidth().Padding(gap).Gap(gap).Children(func() {
+			ui.Column(c).FillWidth().Padding(inset).Gap(gap).Children(func() {
 				chooser.outline.List.Selected = &chooser.index
-				ui.Outline(c, &chooser.outline, chooser.children["."], func(name string) []string {
+				list := ui.Outline(c, &chooser.outline, chooser.children["."], func(name string) []string {
 					if chooser.directories[name] {
 						return chooser.children[name]
 					}
 					return nil
 				}, func(name string) {
-					state := logPathCheckState(chooser, name)
-					ui.CheckboxState(c.Key("checked"), &state, path.Base(name)).Label("Select path " + name).Grow(1).
-						Tooltip(name).OnChange(func() { setLogPathChecked(chooser, name, state == ui.CheckOn) })
-				}).Height(logPathChooserHeight).FillWidth().Label("Log path tree")
-				ui.Text(c, strconv.Itoa(len(chooser.selected))+" selected").FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted)
-				ui.Row(c).FillWidth().Gap(gap).Justify(ui.End).Children(func() {
-					ui.Button(c, "Cancel").Label("Cancel path tree filter").OnClick(func() { r.logPathChooser = nil })
-					ui.PrimaryButton(c, "OK").Label("Apply path tree filter").Disabled(len(chooser.selected) == 0).OnClick(func() {
-						var paths []string
-						for selected := range chooser.selected {
-							paths = append(paths, selected)
+					ui.Row(c).Height(rowHeight).Grow(1).MinWidth(0).Gap(gap).AlignItems(ui.Center).Children(func() {
+						state, covered := logPathCheckState(chooser, name)
+						ui.CheckboxState(c.Key("checked"), &state, "").Label("Select path " + name).Shrink(0).TabStop(false).KeepFocus().
+							Tooltip(name).Disabled(covered).OnChange(func() { setLogPathChecked(chooser, name, state == ui.CheckOn) })
+						if chooser.directories[name] {
+							folderIcon(c, p, folderNode)
+						} else {
+							fileIcon(c, p, name, "")
 						}
-						slices.Sort(paths)
-						r.logPathChooser = nil
-						a.selectLogPaths(paths)
+						ui.Text(c, path.Base(name)).Tooltip(name).SingleLine().Ellipsis("…")
 					})
+				}).Height(logPathTreeHeight).FillWidth().Label("Log path tree").AutoFocus().OnSubmit(apply).
+					OnShortcut(0, ui.KeySpace, func() {
+						if chooser.index >= 0 && chooser.index < chooser.outline.Rows() {
+							name := chooser.outline.Item(chooser.index)
+							if state, covered := logPathCheckState(chooser, name); !covered {
+								setLogPathChecked(chooser, name, state != ui.CheckOn)
+							}
+						}
+					})
+				if len(chooser.children["."]) == 0 && r.logFilterDataRead == nil && r.logFilterDataMessage == "" {
+					list.Children(func() { ui.Text(c, "No paths to select").Padding(popupRowInset).TextColor(p.theme.TextMuted) })
+				}
+				a.logFilterDataFeedback(c, p)
+				if chooser.message != "" {
+					ui.Text(c, chooser.message).FillWidth().TextColor(p.theme.Danger)
+				}
+				ui.Row(c).FillWidth().Gap(gap).Justify(ui.End).Children(func() {
+					ui.Button(c, "Cancel").Size(filterDialogButtonWidth, controlHeight).Label("Cancel path tree filter").OnClick(func() { r.logPathChooser = nil })
+					ui.PrimaryButton(c, "OK").Size(filterDialogButtonWidth, controlHeight).Label("Apply path tree filter").Disabled(len(chooser.selected) == 0).OnClick(apply)
 				})
 			})
 		})

@@ -86,6 +86,10 @@ func TestF7BranchPopupCommandsAndOrder(t *testing.T) {
 		t.Fatalf("stale reference opened commands: %v", tt.Menu())
 	}
 	tt.Key(0, native.KeyEscape)
+	if a.refPicker == nil || a.refPicker.query != "" {
+		t.Fatal("the first Escape should clear ref speed search")
+	}
+	tt.Key(0, native.KeyEscape)
 	if a.refPicker != nil || a.Model.Active().Repository.Head != repo.Head || !tt.Focused("Current branch") {
 		t.Fatal("closing the picker changed HEAD or lost toolbar focus")
 	}
@@ -118,8 +122,8 @@ func TestF7FileRefPicker(t *testing.T) {
 		if err := tt.ChooseMenuItem("Git", commandLabel(compareBranch)); err != nil {
 			t.Fatal(err)
 		}
-		if !tt.Focused("Search for branches and tags") {
-			t.Fatal("file ref search did not take focus")
+		if !tt.Focused("Reference choices") {
+			t.Fatal("file ref tree did not take focus")
 		}
 		if _, ok := tt.Find("Reference main"); ok {
 			t.Fatal("file picker offered the current branch")
