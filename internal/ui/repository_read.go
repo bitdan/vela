@@ -205,9 +205,9 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 	request := &readRequest{cancel: cancel}
 	a.repositoryFileRead = request
 	var comparison *branchComparisonDialog
-	if target.tabID != "" && domain.ComparisonWorktreeVersion(source) != "" {
-		comparison = a.comparisonTarget(target)
-		if comparison != nil {
+	if target.tabID != "" {
+		if owner := a.comparisonTarget(target); owner != nil && owner.isTreeComparison() {
+			comparison = owner
 			comparison.diffRequest = request
 		}
 	}

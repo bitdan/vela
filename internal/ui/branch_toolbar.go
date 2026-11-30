@@ -24,10 +24,14 @@ var deleteBranchIcon = changeIcon("M2.5 4h11M6 4V2h4v2m2 0-.6 10H4.6L4 4m3 2v6m2
 func (a *Workspace) branchToolbar(c *ui.Context, p tokens) {
 	s := a.Model.Active()
 	target := commandTarget{source: s.Branch}
+	multiple := a.repo().selectedBranches().chosen.Len() > 1
 	ui.Column(c).Width(32).FillHeight().Padding(4).Gap(2).Background(p.chrome).Children(func() {
 		tool := func(id commandID, icon *ui.SVG) {
 			label := commandLabel(id)
 			reason := a.disabledFor(id, target)
+			if multiple {
+				reason = "Select a single branch"
+			}
 			tip := label
 			if reason != "" {
 				tip += " — " + reason

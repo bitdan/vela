@@ -84,6 +84,7 @@ func (a *Workspace) loadComparisonSide(s *branchComparisonDialog, side *comparis
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx = application.WithComparisonReadOwner(ctx, s.tabID, side == s.sides[1])
 	request := &readRequest{cancel: cancel}
 	side.request, side.message = request, ""
 	offset := len(side.commits)
@@ -190,6 +191,9 @@ func comparisonSideIndex(t commandTarget) int {
 
 func (a *Workspace) twoWayComparisonDisabled(id commandID, t commandTarget) string {
 	s := a.comparisonTarget(t)
+	if id == reloadBranchComparison && s.rightRef != "" && a.ReadRepositoryBranchPair == nil {
+		return "Branch comparison reader is unavailable"
+	}
 	if id == closeBranchComparison || id == reloadBranchComparison {
 		return ""
 	}
@@ -261,7 +265,9 @@ func (a *Workspace) runTwoWayComparison(id commandID, t commandTarget) {
 		return
 	case reloadBranchComparison:
 		s.snapshot = a.Model.Active().Repository
-		s.rightLabel = s.snapshot.CurrentBranch
+		if s.rightRef == "" {
+			s.rightLabel = s.snapshot.CurrentBranch
+		}
 		if i := a.repo().tabIndex(s.tabID); i >= 0 {
 			a.repo().tabs[i].title = comparisonTabTitle(s)
 		}

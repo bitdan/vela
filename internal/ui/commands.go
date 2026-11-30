@@ -101,7 +101,7 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	if isProjectFileCommand(id) {
 		return a.projectFileDisabled(id, target)
 	}
-	if isBranchComparisonCommand(id) && (a.Model.Active().Repository.Root != "" || !isBranchComparisonEntry(id)) {
+	if isBranchComparisonCommand(id) && (repository.Root != "" || !isBranchComparisonEntry(id) || isBranchPairEntry(id)) {
 		return a.branchComparisonDisabled(id, target)
 	}
 	if id == compareBranch {

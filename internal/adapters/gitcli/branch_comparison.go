@@ -50,7 +50,6 @@ func (g *Executor) ReadBranchComparison(ctx context.Context, repo domain.Reposit
 	if repo.Head == "" {
 		return result, errors.New("create a commit before comparing branches")
 	}
-	args := []string{"diff", "--name-status", "-z", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--find-renames=50%", left}
 	if working {
 		if repo.ResolvingConflicts() {
 			return result, errors.New("resolve conflicts before comparing working files")
@@ -63,37 +62,10 @@ func (g *Executor) ReadBranchComparison(ctx context.Context, repo domain.Reposit
 		}
 		result.Right = ""
 		result.WorktreeVersion = repo.WorktreeVersion
-	} else {
-		args = append(args, repo.Head)
 	}
-	args = append(args, "--")
-	out, err := g.runInputWithEnvLimit(ctx, repo.Root, "", nil, 2<<20, args...)
+	result.Files, err = g.readBranchComparisonFiles(ctx, repo.Root, result.Left, result.Right)
 	if err != nil {
 		return result, err
-	}
-	fields := nulFields(out.stdout)
-	for i := 0; i < len(fields); {
-		status := fields[i]
-		i++
-		if status == "" || i >= len(fields) {
-			return result, errors.New("invalid branch diff record")
-		}
-		file := domain.File{Status: status[:1], Path: fields[i]}
-		i++
-		if file.Status == "R" || file.Status == "C" {
-			if i >= len(fields) {
-				return result, errors.New("invalid branch rename")
-			}
-			file.OldPath, file.Path = file.Path, fields[i]
-			i++
-		}
-		if !validGitPath(file.Path) || file.OldPath != "" && !validGitPath(file.OldPath) || file.Status == "U" {
-			return result, errors.New("branch comparison contains unsupported paths or conflicts")
-		}
-		result.Files = append(result.Files, file)
-		if len(result.Files) > 10000 {
-			return result, errors.New("branch comparison exceeds 10000 files")
-		}
 	}
 	result.AncestryBoundary, err = commitLogBoundary(repo.CommonDir)
 	if err != nil {
@@ -113,7 +85,81 @@ func (g *Executor) ReadBranchComparison(ctx context.Context, repo domain.Reposit
 	return result, nil
 }
 
-// ReadComparisonCommits reads HEAD..selected using complete, frozen Git ancestry.
+// ReadBranchPairComparison captures two ordered branch tips from one repository.
+// Log comparisons only need the tips. A file comparison diffs those exact trees.
+func (g *Executor) ReadBranchPairComparison(ctx context.Context, repo domain.Repository, firstRef, secondRef string, includeFiles bool) (domain.RevisionComparison, error) {
+	var result domain.RevisionComparison
+	firstName, secondName := domain.BranchRefName(firstRef), domain.BranchRefName(secondRef)
+	if firstName == "" || secondName == "" || firstName == secondName {
+		return result, errors.New("select two different branches from the same repository")
+	}
+	ctx, cancel := context.WithTimeout(canonicalHistory(ctx), 30*time.Second)
+	defer cancel()
+	if _, _, err := g.verifyCheckout(ctx, repo); err != nil {
+		return result, err
+	}
+	var err error
+	result.Left, err = g.resolveSource(ctx, repo, firstRef)
+	if err != nil {
+		return result, err
+	}
+	result.Right, err = g.resolveSource(ctx, repo, secondRef)
+	if err != nil {
+		return result, err
+	}
+	result.AncestryBoundary, err = commitLogBoundary(repo.CommonDir)
+	if err != nil {
+		return result, err
+	}
+	if includeFiles {
+		result.Files, err = g.readBranchComparisonFiles(ctx, repo.Root, result.Left, result.Right)
+		if err != nil {
+			return result, err
+		}
+	}
+	_, _, err = g.verifyCheckout(ctx, repo)
+	return result, err
+}
+
+func (g *Executor) readBranchComparisonFiles(ctx context.Context, root, left, right string) ([]domain.File, error) {
+	args := []string{"diff", "--name-status", "-z", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--find-renames=50%", left}
+	if right != "" {
+		args = append(args, right)
+	}
+	args = append(args, "--")
+	out, err := g.runInputWithEnvLimit(ctx, root, "", nil, 2<<20, args...)
+	if err != nil {
+		return nil, err
+	}
+	var files []domain.File
+	fields := nulFields(out.stdout)
+	for i := 0; i < len(fields); {
+		status := fields[i]
+		i++
+		if status == "" || i >= len(fields) {
+			return nil, errors.New("invalid branch diff record")
+		}
+		file := domain.File{Status: status[:1], Path: fields[i]}
+		i++
+		if file.Status == "R" || file.Status == "C" {
+			if i >= len(fields) {
+				return nil, errors.New("invalid branch rename")
+			}
+			file.OldPath, file.Path = file.Path, fields[i]
+			i++
+		}
+		if !validGitPath(file.Path) || file.OldPath != "" && !validGitPath(file.OldPath) || file.Status == "U" {
+			return nil, errors.New("branch comparison contains unsupported paths or conflicts")
+		}
+		files = append(files, file)
+		if len(files) > 10000 {
+			return nil, errors.New("branch comparison exceeds 10000 files")
+		}
+	}
+	return files, nil
+}
+
+// ReadComparisonCommits reads Right..Left using complete, frozen Git ancestry.
 func (g *Executor) ReadComparisonCommits(ctx context.Context, root string, comparison domain.RevisionComparison, offset, limit int) (domain.CommitLogPage, error) {
 	var page domain.CommitLogPage
 	if !validObjectID(comparison.Left) || !validObjectID(comparison.Right) || offset < 0 || limit < 1 || limit > 100 {

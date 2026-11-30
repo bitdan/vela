@@ -13,6 +13,8 @@ import (
 )
 
 const (
+	compareBranches           commandID = "branches.compare-pair"
+	showBranchFilesDiff       commandID = "branches.show-files-diff"
 	closeBranchComparison     commandID = "branches.close-comparison"
 	reloadBranchComparison    commandID = "branches.reload-comparison"
 	loadMoreComparisonCommits commandID = "branches.load-more-missing"
@@ -28,6 +30,7 @@ const (
 type branchComparisonDialog struct {
 	open, ready, more                           bool
 	root, ref, label, rightLabel, mode, message string
+	rightRef                                    string
 	snapshot                                    domain.Repository
 	comparison                                  domain.RevisionComparison
 	commits                                     []domain.Commit
@@ -36,6 +39,7 @@ type branchComparisonDialog struct {
 	request                                     *readRequest
 	diffRequest                                 *readRequest
 	workingFiles                                folderOutline
+	flatFiles                                   bool
 	sides                                       [2]*comparisonSide
 	split                                       float32
 	tabID                                       string
@@ -43,8 +47,14 @@ type branchComparisonDialog struct {
 	restore                                     *application.ComparisonSnapshot
 }
 
+const branchFilesMode = "branch-files"
+
+func isBranchPairEntry(id commandID) bool {
+	return id == compareBranches || id == showBranchFilesDiff
+}
+
 func isBranchComparisonEntry(id commandID) bool {
-	return id == branchDiff || id == compareCurrentBranch || id == missingBranchCommits
+	return id == branchDiff || id == compareCurrentBranch || id == missingBranchCommits || isBranchPairEntry(id)
 }
 func isBranchComparisonCommand(id commandID) bool {
 	return isBranchComparisonEntry(id) || id == closeBranchComparison || id == reloadBranchComparison || id == loadMoreComparisonCommits || id == cancelBranchComparison || id == openComparisonEntry || id == browseComparisonCommit || id == selectComparisonCommit || id == comparisonParent || id == applyComparisonFilters || id == clearComparisonFilters
@@ -63,6 +73,9 @@ func (a *Workspace) closeBranchComparisonDialog() {
 }
 
 func (a *Workspace) branchComparisonDisabled(id commandID, t commandTarget) string {
+	if isBranchPairEntry(id) {
+		return a.branchPairDisabled(id, t.branchPair)
+	}
 	if isBranchComparisonEntry(id) {
 		r := a.Model.Active().Repository
 		if a.ReadRepositoryComparison == nil {
@@ -86,8 +99,8 @@ func (a *Workspace) branchComparisonDisabled(id commandID, t commandTarget) stri
 	if s.mode == "committed" {
 		return a.twoWayComparisonDisabled(id, t)
 	}
-	if s.mode == "working" {
-		return a.workingComparisonDisabled(s, id, t)
+	if s.isTreeComparison() {
+		return a.treeComparisonDisabled(s, id, t)
 	}
 	if id == applyComparisonFilters || id == clearComparisonFilters || id == selectComparisonCommit || id == comparisonParent {
 		return "Available in branch comparison tabs"
@@ -119,31 +132,64 @@ func (a *Workspace) branchComparisonDisabled(id commandID, t commandTarget) stri
 	return ""
 }
 
+func (a *Workspace) branchPairDisabled(id commandID, pair branchPair) string {
+	repo := a.Model.Active().Repository
+	first, second := domain.BranchRefName(pair.firstRef), domain.BranchRefName(pair.secondRef)
+	if first == "" || second == "" {
+		return "Select two branches"
+	}
+	if first == second || repo.Root != pair.root {
+		return "Select branches from the same repository"
+	}
+	if repo.Root == "" || a.ReadRepositoryBranchPair == nil {
+		return "Branch comparison reader is unavailable"
+	}
+	if a.repositoryRead != nil || a.repositoryWrite != "" || a.repositoryOperation != nil {
+		return "Wait for the current repository operation"
+	}
+	if !fixedObjectID(repo.Refs[pair.firstRef]) || !fixedObjectID(repo.Refs[pair.secondRef]) {
+		return "Select two committed branches in the current repository"
+	}
+	if id == compareBranches && a.ReadRepositoryComparisonCommits == nil {
+		return "Missing-commit reader is unavailable"
+	}
+	return ""
+}
+
 func (a *Workspace) runBranchComparison(id commandID, t commandTarget) {
 	if isBranchComparisonEntry(id) {
 		a.closeBranchComparisonDialog()
 		r := a.Model.Active().Repository
 		mode := "committed"
-		if id == branchDiff {
+		switch id {
+		case branchDiff:
 			mode = "working"
-		}
-		if id == missingBranchCommits {
+		case missingBranchCommits:
 			mode = "missing"
+		case showBranchFilesDiff:
+			mode = branchFilesMode
 		}
 		s := &branchComparisonDialog{open: true, root: r.Root, ref: operationRef(r, t.source), label: t.source, rightLabel: r.CurrentBranch, mode: mode, snapshot: r, selected: -1}
+		if isBranchPairEntry(id) {
+			s.ref, s.rightRef = t.branchPair.firstRef, t.branchPair.secondRef
+			s.label, s.rightLabel = domain.BranchRefName(s.ref), domain.BranchRefName(s.rightRef)
+		}
 		if mode != "missing" {
 			s.tabID = "branch-compare:" + rand.Text()
-			if mode == "working" {
+			if s.isTreeComparison() {
 				stopRead(&a.repositoryFileRead)
 			}
 			a.cancelSessionNavigation()
 			view := a.repo()
 			view.preview, view.mergeActive = nil, ""
-			for i, entry := range view.tabs {
-				if existing := entry.comparison; existing != nil && existing.mode == mode && existing.ref == s.ref && existing.rightLabel == s.rightLabel {
-					view.active = i
-					return
+			if i := view.openComparisonTabIndex(s); i >= 0 {
+				// An explicit pair stays ordered on reload even when it reuses a
+				// tab first opened through Compare with Current Branch.
+				if s.rightRef != "" {
+					view.tabs[i].comparison.rightRef = s.rightRef
 				}
+				view.active = i
+				return
 			}
 			view.tabs = append(view.tabs, tab{id: s.tabID, title: comparisonTabTitle(s), comparison: s})
 			view.active = len(view.tabs) - 1
@@ -158,8 +204,8 @@ func (a *Workspace) runBranchComparison(id commandID, t commandTarget) {
 		a.runTwoWayComparison(id, t)
 		return
 	}
-	if s.mode == "working" {
-		a.runWorkingComparison(s, id, t)
+	if s.isTreeComparison() {
+		a.runTreeComparison(s, id, t)
 		return
 	}
 	switch id {
@@ -200,7 +246,7 @@ func (a *Workspace) loadBranchComparison(s *branchComparisonDialog) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	request := &readRequest{cancel: cancel}
 	s.request = request
-	a.ReadRepositoryComparison(ctx, s.snapshot, s.ref, s.mode, func(result domain.RevisionComparison, err error) {
+	done := func(result domain.RevisionComparison, err error) {
 		if !a.comparisonAlive(s) || s.request != request {
 			return
 		}
@@ -234,7 +280,12 @@ func (a *Workspace) loadBranchComparison(s *branchComparisonDialog) {
 			s.more = true
 			a.loadComparisonCommits(s)
 		}
-	})
+	}
+	if s.rightRef != "" {
+		a.ReadRepositoryBranchPair(ctx, s.snapshot, s.ref, s.rightRef, s.mode == branchFilesMode, done)
+	} else {
+		a.ReadRepositoryComparison(ctx, s.snapshot, s.ref, s.mode, done)
+	}
 }
 
 func (a *Workspace) loadComparisonCommits(s *branchComparisonDialog) {

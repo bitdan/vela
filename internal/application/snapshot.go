@@ -47,6 +47,7 @@ type EditorDraftSnapshot struct {
 // ComparisonSnapshot stores object identities and view state, never Git data.
 type ComparisonSnapshot struct {
 	Ref, Label, RightLabel, Left, Right, Boundary string
+	RightRef                                      string `json:",omitempty"`
 	Split                                         float32
 	Sides                                         [2]ComparisonSideSnapshot
 }

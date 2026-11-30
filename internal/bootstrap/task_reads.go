@@ -331,9 +331,25 @@ func connectReadTasks(a *ui.Workspace, invalidate func()) {
 			done(v0, v1)
 		})
 	}
+	originalBranchPair := a.ReadRepositoryBranchPair
+	a.ReadRepositoryBranchPair = func(ctx context.Context, repo domain.Repository, firstRef, secondRef string, includeFiles bool, done func(domain.RevisionComparison, error)) {
+		key := taskKey("ReadBranchPair", firstRef, secondRef, repo.Refs[firstRef], repo.Refs[secondRef], repo.Head, repo.IndexVersion, includeFiles)
+		ctx, finish, err := trackTask(a, invalidate, ctx, repo.Root, "Read Branch Pair", key, 2*time.Minute, nil)
+		if err != nil {
+			done(domain.RevisionComparison{}, err)
+			return
+		}
+		originalBranchPair(ctx, repo, firstRef, secondRef, includeFiles, func(result domain.RevisionComparison, err error) {
+			if err == nil {
+				err = ctx.Err()
+			}
+			finish(err, "")
+			done(result, err)
+		})
+	}
 	originalComparisonChanges := a.ReadRepositoryComparisonChanges
 	a.ReadRepositoryComparisonChanges = func(ctx context.Context, root string, comparison domain.RevisionComparison, ids []string, done func([]domain.ComparisonChangeGroup, error)) {
-		ctx, finish, err := trackTask(a, invalidate, ctx, root, "Read Comparison Changes", taskKey("ReadComparisonChanges", comparison.Left, comparison.Right, comparison.AncestryBoundary, ids), 2*time.Minute, nil)
+		ctx, finish, err := trackTask(a, invalidate, ctx, root, "Read Comparison Changes", taskKey("ReadComparisonChanges", application.ComparisonOwner(ctx), comparison.Left, comparison.Right, comparison.AncestryBoundary, ids), 2*time.Minute, nil)
 		if err != nil {
 			done(nil, err)
 			return
@@ -348,7 +364,7 @@ func connectReadTasks(a *ui.Workspace, invalidate func()) {
 	}
 	originalReadRepositoryComparisonCommits := a.ReadRepositoryComparisonCommits
 	a.ReadRepositoryComparisonCommits = func(ctx context.Context, root string, comparison domain.RevisionComparison, offset, limit int, done func(domain.CommitLogPage, error)) {
-		ctx, finish, err := trackTask(a, invalidate, ctx, root, "Read Repository Comparison Commits", taskKey("ReadRepositoryComparisonCommits", comparison.Left, comparison.Right, comparison.Filter, comparison.AncestryBoundary, offset, limit), 2*time.Minute, nil)
+		ctx, finish, err := trackTask(a, invalidate, ctx, root, "Read Repository Comparison Commits", taskKey("ReadRepositoryComparisonCommits", application.ComparisonOwner(ctx), comparison.Left, comparison.Right, comparison.Filter, comparison.AncestryBoundary, offset, limit), 2*time.Minute, nil)
 		if err != nil {
 			done(*new(domain.CommitLogPage), err)
 			return

@@ -107,6 +107,7 @@ type repoView struct {
 	logText                                           mainLogTextSearch
 	branchSearchFocus                                 bool
 	branchResultIndex                                 int
+	branchSelection, branchResultSelection            branchTreeSelection
 	filteredLog                                       []int
 	lastQuery                                         string
 	logError                                          string
@@ -133,6 +134,7 @@ type Workspace struct {
 	branchComparison                *branchComparisonDialog
 	refPicker                       *refPickerState
 	ReadRepositoryComparison        func(context.Context, domain.Repository, string, string, func(domain.RevisionComparison, error))
+	ReadRepositoryBranchPair        func(context.Context, domain.Repository, string, string, bool, func(domain.RevisionComparison, error))
 	ReadRepositoryComparisonCommits func(context.Context, string, domain.RevisionComparison, int, int, func(domain.CommitLogPage, error))
 	ReadRepositoryComparisonChanges func(context.Context, string, domain.RevisionComparison, []string, func([]domain.ComparisonChangeGroup, error))
 	lastRealRoot                    string

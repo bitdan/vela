@@ -367,8 +367,8 @@ func (a *Workspace) emptyEditor(c *ui.Context, p tokens) {
 
 func (a *Workspace) tabContent(c *ui.Context, p tokens, entry tab) {
 	if entry.comparison != nil {
-		if entry.comparison.mode == "working" {
-			a.workingComparisonView(c, p, entry.comparison)
+		if entry.comparison.isTreeComparison() {
+			a.treeComparisonView(c, p, entry.comparison)
 		} else {
 			a.twoWayComparisonView(c, p, entry.comparison)
 		}

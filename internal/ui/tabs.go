@@ -196,6 +196,12 @@ func (a *Workspace) reopenClosedTabAt(index int) {
 	entry := r.closed[index]
 	r.closed = slices.Delete(r.closed, index, index+1)
 	r.preview = nil
+	if entry.comparison != nil {
+		if current := r.openComparisonTabIndex(entry.comparison); current >= 0 {
+			r.active = current
+			return
+		}
+	}
 	if !a.activate(entry.id) {
 		r.active = len(r.tabs)
 		r.tabs = append(r.tabs, entry)
