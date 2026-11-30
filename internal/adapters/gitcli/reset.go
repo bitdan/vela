@@ -2,107 +2,11 @@ package gitcli
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"vela/internal/domain"
 )
-
-// worktreeVersion detects content edits even when status letters do not change.
-// Hash raw tracked content as well: Git diff can hide assume-unchanged files
-// and clean filters can hide raw edits. Include untracked files for Stash.
-func (g *Executor) worktreeVersion(ctx context.Context, root string) (string, error) {
-	diff, err := g.readWorktreeDiff(ctx, root)
-	if err != nil {
-		return "", err
-	}
-	paths, err := g.read(ctx, root, "ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "-z")
-	if err != nil {
-		return "", err
-	}
-	return fingerprintWorktree(ctx, root, diff, paths)
-}
-
-func (g *Executor) worktreeVersionWithPaths(ctx context.Context, root, paths string) (string, error) {
-	diff, err := g.readWorktreeDiff(ctx, root)
-	if err != nil {
-		return "", err
-	}
-	return fingerprintWorktree(ctx, root, diff, paths)
-}
-
-func (g *Executor) readWorktreeDiff(ctx context.Context, root string) (string, error) {
-	return g.read(ctx, root, "-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", "--binary", "--ignore-submodules=none", "--")
-}
-
-func fingerprintWorktree(ctx context.Context, root, diff, paths string) (string, error) {
-	h := sha256.New()
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return "", err
-	}
-	defer dir.Close()
-	io.WriteString(h, diff)
-	io.WriteString(h, "\x00")
-	io.WriteString(h, paths)
-	var buffer []byte
-	for path := range strings.SplitSeq(strings.TrimSuffix(paths, "\x00"), "\x00") {
-		if path == "" {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		name := filepath.FromSlash(path)
-		info, err := dir.Lstat(name)
-		if errors.Is(err, os.ErrNotExist) {
-			io.WriteString(h, "\x00missing\x00"+path)
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		io.WriteString(h, fmt.Sprintf("\x00%d:%s\x00%s\x00%d\x00", len(path), path, info.Mode(), info.Size()))
-		if info.Mode()&os.ModeSymlink != 0 {
-			target, err := os.Readlink(filepath.Join(root, name))
-			if err != nil {
-				return "", err
-			}
-			io.WriteString(h, fmt.Sprintf("%d:%s", len(target), target))
-		} else if info.Mode().IsRegular() {
-			f, err := dir.Open(name)
-			if err != nil {
-				return "", err
-			}
-			if buffer == nil {
-				buffer = make([]byte, 32*1024)
-			}
-			_, copyErr := io.CopyBuffer(h, contextFileReader{ctx, f}, buffer)
-			closeErr := f.Close()
-			if err := errors.Join(copyErr, closeErr); err != nil {
-				return "", err
-			}
-		}
-	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
-}
-
-type contextFileReader struct {
-	ctx    context.Context
-	reader io.Reader
-}
-
-func (r contextFileReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.reader.Read(p)
-}
 
 func (g *Executor) verifyWorktree(ctx context.Context, repo domain.Repository) error {
 	if repo.WorktreeVersion == "" {

@@ -68,7 +68,7 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 	if err != nil {
 		return repo, err
 	}
-	repo.WorktreeVersion, err = g.worktreeVersionWithPaths(ctx, repo.Root, files.paths)
+	repo.WorktreeVersion, err = g.worktreeVersionWithFiles(ctx, repo.Root, files)
 	if err != nil {
 		return repo, err
 	}
