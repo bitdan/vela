@@ -10,6 +10,8 @@ import (
 	"vela/internal/domain"
 )
 
+const comparisonPageSize = 100
+
 // Each direction owns its paging, selection, graph and detail request. Neither
 // comparison log shares selection or pagination with the main repository log.
 type comparisonSide struct {
@@ -60,6 +62,23 @@ func (a *Workspace) comparisonSideAlive(s *branchComparisonDialog, side *compari
 	return a.comparisonAlive(s) && (s.sides[0] == side || s.sides[1] == side)
 }
 
+func comparisonPageError(commits []domain.Commit, offset int, page domain.CommitLogPage, invalidPage, invalidCommit string) string {
+	if len(page.Commits) > comparisonPageSize || len(page.Commits) == 0 && page.HasMore || len(commits) != offset {
+		return invalidPage
+	}
+	seen := make(map[string]bool, offset+len(page.Commits))
+	for _, entry := range commits {
+		seen[entry.Hash] = true
+	}
+	for _, entry := range page.Commits {
+		if !fixedObjectID(entry.Hash) || seen[entry.Hash] {
+			return invalidCommit
+		}
+		seen[entry.Hash] = true
+	}
+	return ""
+}
+
 func (a *Workspace) loadComparisonSide(s *branchComparisonDialog, side *comparisonSide) {
 	if side.request != nil || !side.more {
 		return
@@ -68,7 +87,7 @@ func (a *Workspace) loadComparisonSide(s *branchComparisonDialog, side *comparis
 	request := &readRequest{cancel: cancel}
 	side.request, side.message = request, ""
 	offset := len(side.commits)
-	a.ReadRepositoryComparisonCommits(ctx, s.root, side.comparison, offset, 100, func(page domain.CommitLogPage, err error) {
+	a.ReadRepositoryComparisonCommits(ctx, s.root, side.comparison, offset, comparisonPageSize, func(page domain.CommitLogPage, err error) {
 		if !a.comparisonSideAlive(s, side) || side.request != request {
 			return
 		}
@@ -80,20 +99,9 @@ func (a *Workspace) loadComparisonSide(s *branchComparisonDialog, side *comparis
 			side.message = "Could not load commits · " + err.Error()
 			return
 		}
-		if len(page.Commits) > 100 || len(page.Commits) == 0 && page.HasMore || len(side.commits) != offset {
-			side.message = "Invalid comparison page"
+		if message := comparisonPageError(side.commits, offset, page, "Invalid comparison page", "Repeated or invalid comparison commit"); message != "" {
+			side.message = message
 			return
-		}
-		seen := make(map[string]bool, offset+len(page.Commits))
-		for _, entry := range side.commits {
-			seen[entry.Hash] = true
-		}
-		for _, entry := range page.Commits {
-			if !fixedObjectID(entry.Hash) || seen[entry.Hash] {
-				side.message = "Repeated or invalid comparison commit"
-				return
-			}
-			seen[entry.Hash] = true
 		}
 		for i := range page.Commits {
 			if page.Commits[i].Hash == side.comparison.Left {

@@ -9,6 +9,21 @@ import (
 	"vela/internal/domain"
 )
 
+type diffHunkCount struct {
+	old, next               *editor.Buffer
+	oldVersion, nextVersion uint64
+	count                   int
+}
+
+func (cached *diffHunkCount) forDiff(diff *editor.DiffState) int {
+	old, next := diff.Old, diff.New
+	oldVersion, nextVersion := old.Version(), next.Version()
+	if cached.old != old || cached.next != next || cached.oldVersion != oldVersion || cached.nextVersion != nextVersion {
+		*cached = diffHunkCount{old: old, next: next, oldVersion: oldVersion, nextVersion: nextVersion, count: len(diff.Hunks())}
+	}
+	return cached.count
+}
+
 func (a *Workspace) previewTab(c *ui.Context, p tokens, entry tab) {
 	label := "Diff: " + entry.title
 	if entry.source == "working" || entry.source == "staged" {
@@ -64,16 +79,16 @@ func (a *Workspace) diffToolbar(c *ui.Context, p tokens, entry *tab) {
 			ui.ButtonBase(c.Key(label)).Size(24, 24).Center().Label(label).Tooltip(label).Disabled(disabled).
 				Children(func() { ui.Text(c, glyph) }).OnClick(action)
 		}
-		hunks := diff.Hunks()
+		count := entry.diffHunks.forDiff(diff)
 		step := func(delta int) {
 			current, inside := diff.CurrentHunk()
 			if !inside && delta > 0 {
 				current--
 			}
-			diff.GoToHunk(max(0, min(current+delta, len(hunks)-1)))
+			diff.GoToHunk(max(0, min(current+delta, count-1)))
 		}
-		button("↑", "Previous difference", len(hunks) == 0, func() { step(-1) })
-		button("↓", "Next difference", len(hunks) == 0, func() { step(1) })
+		button("↑", "Previous difference", count == 0, func() { step(-1) })
+		button("↓", "Next difference", count == 0, func() { step(1) })
 		button("✎", "Open source", false, func() { a.run(openCode, commandTarget{source: entry.source, file: entry.file}) })
 		if index >= 0 {
 			button("←", "Previous changed file", index == 0, func() { navigate(index - 1) })
@@ -93,7 +108,7 @@ func (a *Workspace) diffToolbar(c *ui.Context, p tokens, entry *tab) {
 			}
 		}
 		ui.Box(c).Grow(1)
-		ui.Text(c, fmt.Sprintf("%d differences", len(hunks))).FontSize(p.textSize(smallText))
+		ui.Text(c, fmt.Sprintf("%d differences", count)).FontSize(p.textSize(smallText))
 		button("◫", "Side-by-side Diff", diff.Layout == editor.DiffSplit, func() { diff.Layout = editor.DiffSplit })
 		button("▤", "Unified Diff", diff.Layout == editor.DiffUnified, func() { diff.Layout = editor.DiffUnified })
 	})

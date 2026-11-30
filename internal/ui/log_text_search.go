@@ -90,7 +90,7 @@ func (a *Workspace) mainLogSearchField(c *ui.Context, p tokens, width float32) (
 				}
 			})
 		}, func() {
-			button := logToolbarIcon(c, logSearchOptionsIcon, "Log Search Options").Tooltip("Search Options").KeepFocus()
+			button := commitIcon(c, logSearchOptionsIcon, "Log Search Options").Tooltip("Search Options").KeepFocus()
 			optionsOpen := toolbarPopoverMenu(button, p, func(m *ui.Menu) {
 				for _, option := range []struct {
 					name   string

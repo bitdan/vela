@@ -6,9 +6,27 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"vela/internal/domain"
 )
 
 const headBranchNode = "\x00HEAD"
+
+type branchRef struct {
+	name, group, oid string
+}
+
+type branchTreeMatch struct {
+	ref       branchRef
+	positions []int
+}
+
+func repositoryBranchRefs(repo domain.Repository) []branchRef {
+	refs := make([]branchRef, 0, len(repo.Branches))
+	for _, name := range repo.Branches {
+		refs = append(refs, branchRef{name: name, group: repoBranchGroup(repo, name)})
+	}
+	return refs
+}
 
 func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 	s, r := a.Model.Active(), a.repo()
@@ -31,30 +49,16 @@ func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 		searching := len(words) != 0
 		outline := r.branchOutline()
 		tree := newFolderTree()
-		matches := make(map[string][]int)
 		head := "HEAD"
 		attached := s.Repository.CurrentBranch != "" && s.Repository.CurrentBranch != "Detached HEAD"
 		if attached {
 			head = "HEAD (Current Branch)"
 		}
-		if hit := branchMatch(head, words); !searching || len(hit) != 0 {
+		headMatch := branchMatch(head, words)
+		if !searching || len(headMatch) != 0 {
 			tree.add("", headBranchNode)
-			matches[headBranchNode] = hit
 		}
-		for _, group := range []string{"Local", "Remote", "Tags"} {
-			for _, name := range s.Repository.Branches {
-				if repoBranchGroup(s.Repository, name) != group {
-					continue
-				}
-				display := displayBranch(name)
-				hit := branchMatch(display, words)
-				if searching && len(hit) == 0 {
-					continue
-				}
-				matches[name] = hit
-				addBranchTreeRef(&tree, name, group, true)
-			}
-		}
+		matches := addMatchingBranchRefs(&tree, repositoryBranchRefs(s.Repository), words, true, true)
 		outline.prepare(c, p, tree)
 		outline.List.Selected = &r.branchIndex
 		if searching {
@@ -110,11 +114,11 @@ func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 				ContextMenu(func(m *ui.Menu) { contextMenu(m, name) }).Children(func() {
 				ui.Icon(c, icon).Size(logToolbarIconSize, logToolbarIconSize).TextColor(color)
 				if name == headBranchNode {
-					branchMatchLabel(c, p, head, head, s.Repository.CurrentBranch, matches[name], 0)
+					branchMatchLabel(c, p, head, head, s.Repository.CurrentBranch, headMatch, 0)
 				} else {
 					display := displayBranch(name)
 					base := path.Base(display)
-					branchMatchLabel(c, p, base, display, display, matches[name], len([]rune(display))-len([]rune(base)))
+					branchMatchLabel(c, p, base, display, display, matches[name].positions, len([]rune(display))-len([]rune(base)))
 				}
 			})
 		}).Grow(1).FillWidth().Label("Branches list").ContextMenu(func(m *ui.Menu) {
@@ -141,6 +145,27 @@ func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 			list.Children(func() { ui.Text(c, "No matching branches").Padding(inset).TextColor(p.theme.TextMuted) })
 		}
 	})
+}
+
+func addMatchingBranchRefs(tree *folderTree, refs []branchRef, words []string, directories, showTags bool) map[string]branchTreeMatch {
+	matches := make(map[string]branchTreeMatch)
+	for _, group := range []string{"Local", "Remote", "Tags"} {
+		if group == "Tags" && !showTags {
+			continue
+		}
+		for _, ref := range refs {
+			if ref.group != group {
+				continue
+			}
+			positions := branchMatch(displayBranch(ref.name), words)
+			if len(words) != 0 && len(positions) == 0 {
+				continue
+			}
+			addBranchTreeRef(tree, ref.name, group, directories)
+			matches[ref.name] = branchTreeMatch{ref: ref, positions: positions}
+		}
+	}
+	return matches
 }
 
 func addBranchTreeRef(tree *folderTree, name, group string, directories bool) {

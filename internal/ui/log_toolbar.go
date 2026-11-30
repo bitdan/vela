@@ -2,7 +2,6 @@ package ui
 
 import (
 	"math"
-	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -19,10 +18,6 @@ const (
 	logViewIcon   commandID = "history.view"
 	logSearchIcon commandID = "history.search"
 )
-
-func logToolbarRow(c *ui.Context) ui.Element {
-	return ui.Row(c).FillWidth().Height(logToolbarHeight).Gap(logToolbarGap).AlignItems(ui.Center)
-}
 
 func logTextFilter(c *ui.Context, value *string, label string) ui.Element {
 	return ui.TextInput(c, value).Label(label).Placeholder("Text or hash")
@@ -123,7 +118,7 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 			}
 		}
 		if showSort {
-			button := logToolbarIcon(c, logSortIcon, "Log Sort").Tooltip("Sort and graph options")
+			button := commitIcon(c, logSortIcon, "Log Sort").Tooltip("Sort and graph options")
 			menuOpen = toolbarPopoverMenu(button, p, func(m *ui.Menu) { a.logSortMenu(m, button) }) || menuOpen
 		}
 		if overflow {
@@ -177,10 +172,10 @@ func (a *Workspace) logFilters(c *ui.Context, p tokens, width float32) {
 		if showRight {
 			a.logToolbarAction(c, refreshLog, "Refresh Log", commandTarget{})
 			a.logToolbarAction(c, cherryPick, "Cherry-Pick", commandTarget{})
-			if toolbarPopoverMenu(logToolbarIcon(c, logViewIcon, "Log View Options").Tooltip("Log View Options"), p, a.logViewMenu) {
+			if toolbarPopoverMenu(commitIcon(c, logViewIcon, "Log View Options").Tooltip("Log View Options"), p, a.logViewMenu) {
 				menuOpen = true
 			}
-			goToAnchor = logToolbarIcon(c, logSearchIcon, commandLabel(goToLogRef)).Tooltip(commandLabel(goToLogRef)).
+			goToAnchor = commitIcon(c, logSearchIcon, commandLabel(goToLogRef)).Tooltip(commandLabel(goToLogRef)).
 				OnClick(func() { a.run(goToLogRef, commandTarget{}) })
 		}
 		if menuOpen {
@@ -257,13 +252,7 @@ func (f logFilterControl) clearMenu(m *ui.Menu, button ui.Element) {
 }
 
 func (a *Workspace) logToolbarAction(c *ui.Context, id commandID, label string, target commandTarget) {
-	reason := a.disabledFor(id, target)
-	tip := label
-	if reason != "" {
-		tip += " — " + reason
-	}
-	logToolbarIcon(c, id, label).Disabled(reason != "").Tooltip(tip).Shrink(0).
-		OnClick(func() { a.run(id, target) })
+	a.toolbarCommandButton(c, id, id, label, label, target).Shrink(0)
 }
 
 func (a *Workspace) logSortMenu(m *ui.Menu, button ui.Element) {
@@ -330,11 +319,4 @@ func logCheckInverted(m *ui.Menu, label string, target *bool) {
 	if m.Item(label).Checked(!*target).Chosen() {
 		*target = !*target
 	}
-}
-
-func addLogValue(values []string, value string) []string {
-	if value != "" && !slices.Contains(values, value) {
-		return append(values, value)
-	}
-	return values
 }

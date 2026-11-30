@@ -44,7 +44,7 @@ func (a *Workspace) comparisonSideView(c *ui.Context, p tokens, s *branchCompari
 				a.comparisonFilterControls(c, p, side, t, left)
 				ui.Box(c).Grow(1)
 				a.comparisonReadActions(c, t, " "+left)
-				view := logToolbarIcon(c, logViewIcon, "Comparison view options "+left).Tooltip("Log View Options")
+				view := commitIcon(c, logViewIcon, "Comparison view options "+left).Tooltip("Log View Options")
 				toolbarPopoverMenu(view, p, func(m *ui.Menu) {
 					logColumnsMenu(m, &side.view)
 				})
@@ -78,13 +78,7 @@ func (a *Workspace) comparisonReadActions(c *ui.Context, t commandTarget, suffix
 }
 
 func (a *Workspace) comparisonIcon(c *ui.Context, id, icon commandID, title, suffix string, t commandTarget) {
-	reason := a.disabledFor(id, t)
-	tip := title
-	if reason != "" {
-		tip += " — " + reason
-	}
-	logToolbarIcon(c, icon, commandLabel(id)+suffix).Tooltip(tip).Disabled(reason != "").
-		OnClick(func() { a.run(id, t) })
+	a.toolbarCommandButton(c, id, icon, commandLabel(id)+suffix, title, t)
 }
 
 func (a *Workspace) comparisonCommitList(c *ui.Context, p tokens, s *branchComparisonDialog, side *comparisonSide, t commandTarget, left, right string) {

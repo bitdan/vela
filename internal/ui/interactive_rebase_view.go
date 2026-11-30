@@ -15,12 +15,6 @@ var (
 	rebaseEditIcon     = changeIcon("M5 3v10M11 3v10")
 )
 
-func rebaseToolbarButton(c *ui.Context, label string) ui.Element {
-	return flatToolButtonBase(c, label).Height(logActionSize).Children(func() {
-		ui.Text(c, label).SingleLine()
-	})
-}
-
 func (a *Workspace) rebaseToolbarAction(c *ui.Context, id commandID, label string, button ui.Element) {
 	reason := a.disabledFor(id, commandTarget{})
 	tip := label
@@ -32,19 +26,22 @@ func (a *Workspace) rebaseToolbarAction(c *ui.Context, id commandID, label strin
 
 func (a *Workspace) interactiveRebaseToolbar(c *ui.Context, p tokens) {
 	logToolbarRow(c).Padding(0, gap).Label("Rebase plan toolbar").Children(func() {
+		textAction := func(id commandID, label string) {
+			a.rebaseToolbarAction(c, id, label, compactToolbarTextButton(c, label, label))
+		}
 		a.rebaseToolbarAction(c, moveRebaseUp, "Move Rebase Commit Up", logCompactIcon(c, p, "Move Rebase Commit Up", rebaseMoveUpIcon))
 		a.rebaseToolbarAction(c, moveRebaseDown, "Move Rebase Commit Down", logCompactIcon(c, p, "Move Rebase Commit Down", rebaseMoveDownIcon))
 		ui.Box(c).Width(1).Height(logDividerHeight).Background(p.theme.Border)
 		a.rebaseToolbarAction(c, rebasePick, "Pick", logCompactIcon(c, p, "Pick", commitIcons[rollback]))
 		a.rebaseToolbarAction(c, rebaseEdit, "Stop to Edit", logCompactIcon(c, p, "Stop to Edit", rebaseEditIcon))
 		ui.Box(c).Width(1).Height(logDividerHeight).Background(p.theme.Border)
-		a.rebaseToolbarAction(c, rebaseReword, "Reword", rebaseToolbarButton(c, "Reword"))
-		a.rebaseToolbarAction(c, rebaseSquash, "Squash", rebaseToolbarButton(c, "Squash"))
+		textAction(rebaseReword, "Reword")
+		textAction(rebaseSquash, "Squash")
 		options := logCompactIcon(c, p, "Squash options", logChevronGlyph)
 		toolbarPopoverMenu(options, p, func(m *ui.Menu) {
 			a.menu(m, rebaseFixup, commandTarget{})
 		})
-		a.rebaseToolbarAction(c, rebaseDrop, "Drop", rebaseToolbarButton(c, "Drop"))
+		textAction(rebaseDrop, "Drop")
 		ui.Box(c).MinWidth(0).Grow(1)
 		if a.interactiveRebase.modified {
 			a.rebaseToolbarAction(c, resetRebasePlan, "Reset", flatToolButtonBase(c, "Reset").Height(logActionSize).Children(func() {

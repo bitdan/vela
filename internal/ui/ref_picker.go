@@ -12,15 +12,11 @@ import (
 type refPickerState struct {
 	root, file, query, appliedQuery string
 	session, selected               int
-	refs                            []refPickerChoice
+	refs                            []branchRef
 	outline                         folderOutline
 	menuRef                         string
 	choosePreferred, focusSearch    bool
 	directories, showTags           bool
-}
-
-type refPickerChoice struct {
-	name, group, oid string
 }
 
 func isCurrentComparisonRef(repo domain.Repository, name string) bool {
@@ -118,11 +114,12 @@ func (a *Workspace) openRefPicker(file string) {
 		root: repo.Root, session: a.Model.Index, file: file, selected: -1,
 		choosePreferred: true, directories: true, showTags: true,
 	}
-	for _, name := range repo.Branches {
-		if file != "" && isCurrentComparisonRef(repo, name) {
+	for _, ref := range repositoryBranchRefs(repo) {
+		if file != "" && isCurrentComparisonRef(repo, ref.name) {
 			continue
 		}
-		state.refs = append(state.refs, refPickerChoice{name, repoBranchGroup(repo, name), comparisonRefOID(repo, name)})
+		ref.oid = comparisonRefOID(repo, ref.name)
+		state.refs = append(state.refs, ref)
 	}
 	a.refPicker = state
 }
@@ -195,23 +192,7 @@ func (a *Workspace) refPickerContents(c *ui.Context, p tokens, state *refPickerS
 		state.outline.resetOpen(true)
 	}
 	tree := newFolderTree()
-	choices, matches := make(map[string]refPickerChoice), make(map[string][]int)
-	for _, group := range []string{"Local", "Remote", "Tags"} {
-		if group == "Tags" && !state.showTags {
-			continue
-		}
-		for _, choice := range state.refs {
-			if choice.group != group {
-				continue
-			}
-			hit := branchMatch(displayBranch(choice.name), words)
-			if len(words) != 0 && len(hit) == 0 {
-				continue
-			}
-			addBranchTreeRef(&tree, choice.name, group, state.directories)
-			choices[choice.name], matches[choice.name] = choice, hit
-		}
-	}
+	matches := addMatchingBranchRefs(&tree, state.refs, words, state.directories, state.showTags)
 	outline := &state.outline
 	outline.prepare(c, p, tree)
 	outline.List.Selected = &state.selected
@@ -220,16 +201,16 @@ func (a *Workspace) refPickerContents(c *ui.Context, p tokens, state *refPickerS
 		if folder, ok := tree.folders[name]; ok {
 			return folder.name
 		}
-		if reason := pickerRefDisabled(repo, state, choices[name]); reason != "" {
+		if reason := pickerRefDisabled(repo, state, matches[name].ref); reason != "" {
 			return displayBranch(name) + " — " + reason
 		}
 		return displayBranch(name)
 	}
-	selected := func() refPickerChoice {
+	selected := func() branchRef {
 		if state.selected >= 0 && state.selected < outline.Rows() {
-			return choices[outline.Item(state.selected)]
+			return matches[outline.Item(state.selected)].ref
 		}
-		return refPickerChoice{}
+		return branchRef{}
 	}
 	choose := func() { a.choosePickerRef(state, selected()) }
 	var search, list ui.Element
@@ -274,7 +255,8 @@ func (a *Workspace) refPickerContents(c *ui.Context, p tokens, state *refPickerS
 			})
 			return
 		}
-		a.refPickerRow(c, p, state, repo, choices[name], matches[name])
+		match := matches[name]
+		a.refPickerRow(c, p, state, repo, match.ref, match.positions)
 	}).Grow(1).FillWidth().Label("Reference choices").OnSubmit(choose).
 		HandleInput(func(event ui.InputEvent) bool {
 			if event.Kind != ui.InputText || strings.TrimSpace(event.Text) == "" {
@@ -287,7 +269,7 @@ func (a *Workspace) refPickerContents(c *ui.Context, p tokens, state *refPickerS
 	if state.file == "" {
 		list.ContextMenu(func(m *ui.Menu) { a.refPickerBranchMenu(m, state, selected()) })
 	}
-	if len(choices) == 0 {
+	if len(matches) == 0 {
 		text := "No branches or tags"
 		if len(words) != 0 {
 			text = fmt.Sprintf("'%s' not found", strings.TrimSpace(state.query))
@@ -297,11 +279,11 @@ func (a *Workspace) refPickerContents(c *ui.Context, p tokens, state *refPickerS
 	if state.choosePreferred {
 		state.choosePreferred, state.selected = false, -1
 		for index := 0; index < outline.Rows(); index++ {
-			choice, ok := choices[outline.Item(index)]
-			if !ok || pickerRefDisabled(repo, state, choice) != "" {
+			match, ok := matches[outline.Item(index)]
+			if !ok || pickerRefDisabled(repo, state, match.ref) != "" {
 				continue
 			}
-			if state.selected == -1 || state.file == "" && len(words) == 0 && isCurrentComparisonRef(repo, choice.name) {
+			if state.selected == -1 || state.file == "" && len(words) == 0 && isCurrentComparisonRef(repo, match.ref.name) {
 				state.selected = index
 			}
 		}
@@ -312,7 +294,7 @@ func (a *Workspace) refPickerContents(c *ui.Context, p tokens, state *refPickerS
 	}
 }
 
-func pickerRefDisabled(repo domain.Repository, state *refPickerState, choice refPickerChoice) string {
+func pickerRefDisabled(repo domain.Repository, state *refPickerState, choice branchRef) string {
 	if choice.oid == "" {
 		return "Reference has no committed revision"
 	}
@@ -325,7 +307,7 @@ func pickerRefDisabled(repo domain.Repository, state *refPickerState, choice ref
 	return ""
 }
 
-func (a *Workspace) choosePickerRef(state *refPickerState, choice refPickerChoice) {
+func (a *Workspace) choosePickerRef(state *refPickerState, choice branchRef) {
 	if a.refPicker != state || choice.name == "" || pickerRefDisabled(a.Model.Active().Repository, state, choice) != "" {
 		return
 	}
@@ -337,13 +319,13 @@ func (a *Workspace) choosePickerRef(state *refPickerState, choice refPickerChoic
 	state.outline.List.ScrollIntoView(state.selected)
 }
 
-func (a *Workspace) refPickerBranchMenu(m *ui.Menu, state *refPickerState, choice refPickerChoice) {
+func (a *Workspace) refPickerBranchMenu(m *ui.Menu, state *refPickerState, choice branchRef) {
 	if a.refPicker == state && choice.name != "" && pickerRefDisabled(a.Model.Active().Repository, state, choice) == "" {
 		a.branchRefMenu(m, commandTarget{source: choice.name, refOID: choice.oid})
 	}
 }
 
-func (a *Workspace) refPickerRow(c *ui.Context, p tokens, state *refPickerState, repo domain.Repository, choice refPickerChoice, matches []int) {
+func (a *Workspace) refPickerRow(c *ui.Context, p tokens, state *refPickerState, repo domain.Repository, choice branchRef, matches []int) {
 	display := displayBranch(choice.name)
 	label, tip := "Reference "+display, display
 	reason := pickerRefDisabled(repo, state, choice)
