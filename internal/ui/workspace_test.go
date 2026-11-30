@@ -98,6 +98,10 @@ func TestWorkspaceScreenshots(t *testing.T) {
 		if err := tt.Click("Date"); err != nil {
 			t.Fatal(err)
 		}
+		// Date opens its preset menu; Select… opens the Select Period popup.
+		if err := tt.ChooseMenuItem("Select…"); err != nil {
+			t.Fatal(err)
+		}
 		if err := tt.Click("Last 7 days"); err != nil {
 			t.Fatal(err)
 		}
