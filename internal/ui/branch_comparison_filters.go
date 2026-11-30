@@ -50,7 +50,7 @@ func (a *Workspace) comparisonFilterControls(c *ui.Context, p tokens, side *comp
 		return ui.TextInput(c, value).Label("Comparison " + field + " " + label).
 			Placeholder(placeholder).FillWidth().OnSubmit(apply)
 	}
-	options := logToolbarIcon(c, logSearchOptionsIcon, "Comparison search options "+label).Tooltip("Search Options")
+	options := commitIcon(c, logSearchOptionsIcon, "Comparison search options "+label).Tooltip("Search Options")
 	a.comparisonFilterPopover(c, p, side, target, label, comparisonSearchOptions, options, func() ui.Element {
 		first := input("hash filter", "Hash (4–64 hex digits)", &side.draft.Hash)
 		ui.Checkbox(c, &side.draft.Regex, "Regex").Label("Comparison regex " + label)

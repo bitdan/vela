@@ -70,29 +70,16 @@ func appendIgnored(files []domain.File) []domain.File {
 	return append(append([]domain.File(nil), files...), domain.File{Path: ".idea/workspace.xml", Status: "I", New: "<workspace />\n"})
 }
 
-func commitIcon(c *ui.Context, id commandID, label string) ui.Element {
-	return ui.ButtonBase(c.Key(string(id))).Size(logActionSize, logActionSize).Center().Radius(logToolbarRadius).
-		Label(label).Children(func() { ui.Icon(c, commitIcons[id]).Size(logToolbarIconSize, logToolbarIconSize) })
-}
-
-func logToolbarIcon(c *ui.Context, id commandID, label string) ui.Element {
-	return commitIcon(c, id, label)
-}
-
 func (a *Workspace) commitToolbar(c *ui.Context, p tokens) {
 	r := a.repo()
 	logToolbarRow(c).Padding(0, gap).Label("Commit toolbar").Children(func() {
 		tool := func(id commandID, shortcut string, target commandTarget) {
 			label := commandLabel(id)
-			reason := a.disabledFor(id, target)
 			tip := label
 			if shortcut != "" {
 				tip += "  " + shortcut
 			}
-			if reason != "" {
-				tip += " — " + reason
-			}
-			commitIcon(c, id, label).Disabled(reason != "").Tooltip(tip).OnClick(func() { a.run(id, target) })
+			a.toolbarCommandButton(c, id, id, label, tip, target)
 		}
 		target := a.selectedChange()
 		tool(refreshChanges, "", commandTarget{})

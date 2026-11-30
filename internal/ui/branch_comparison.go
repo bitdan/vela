@@ -246,7 +246,7 @@ func (a *Workspace) loadComparisonCommits(s *branchComparisonDialog) {
 	s.request = request
 	s.message = ""
 	offset := len(s.commits)
-	a.ReadRepositoryComparisonCommits(ctx, s.root, s.comparison, offset, 100, func(page domain.CommitLogPage, err error) {
+	a.ReadRepositoryComparisonCommits(ctx, s.root, s.comparison, offset, comparisonPageSize, func(page domain.CommitLogPage, err error) {
 		if a.branchComparison != s || s.request != request || a.Model.Active().Repository.Root != s.root {
 			return
 		}
@@ -258,20 +258,9 @@ func (a *Workspace) loadComparisonCommits(s *branchComparisonDialog) {
 			s.message = "Could not read missing commits · " + err.Error()
 			return
 		}
-		if len(page.Commits) > 100 || len(page.Commits) == 0 && page.HasMore || len(s.commits) != offset {
-			s.message = "Invalid missing-commit page"
+		if message := comparisonPageError(s.commits, offset, page, "Invalid missing-commit page", "Repeated or invalid missing commit"); message != "" {
+			s.message = message
 			return
-		}
-		seen := map[string]bool{}
-		for _, commit := range s.commits {
-			seen[commit.Hash] = true
-		}
-		for _, commit := range page.Commits {
-			if !fixedObjectID(commit.Hash) || seen[commit.Hash] {
-				s.message = "Repeated or invalid missing commit"
-				return
-			}
-			seen[commit.Hash] = true
 		}
 		s.commits = append(slices.Clone(s.commits), page.Commits...)
 		s.more = page.HasMore

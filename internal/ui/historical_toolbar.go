@@ -20,11 +20,7 @@ func (a *Workspace) historicalToolbar(c *ui.Context, p tokens, commit string, fi
 	target := commandTarget{source: commit, file: file}
 	ui.Row(c).Height(headerHeight).Padding(0, gap).Gap(2).AlignItems(ui.Center).Children(func() {
 		tool := func(icon, id commandID, label, tip string, target commandTarget) {
-			reason := a.disabledFor(id, target)
-			if reason != "" {
-				tip += " — " + reason
-			}
-			commitIcon(c, icon, label).Tooltip(tip).Disabled(reason != "").OnClick(func() { a.run(id, target) })
+			a.toolbarCommandButton(c, id, icon, label, tip, target)
 		}
 		tool(historicalDiffIcon, previewDiff, "Show Historical Diff", "Show Diff  Ctrl+D", target)
 		tool(historicalRevertIcon, revertChanges, "Revert Selected Changes", "Revert Selected Changes", target)

@@ -93,17 +93,11 @@ func (a *Workspace) patchImportView(c *ui.Context, p tokens) {
 	}
 }
 
-func patchToolButton(c *ui.Context, label, text string) ui.Element {
-	return flatToolButtonBase(c, label).Height(logActionSize).Children(func() {
-		ui.Text(c, text).SingleLine()
-	})
-}
-
 func (a *Workspace) patchReviewToolbar(c *ui.Context, p tokens) {
 	s := a.patchImport
 	logToolbarRow(c).Label("Apply Patch review toolbar").Children(func() {
 		diffReason := a.patchImportDisabled(toggleImportedDiff)
-		diff := patchToolButton(c, commandLabel(toggleImportedDiff), "Show Diff").Disabled(diffReason != "").Tooltip(diffReason).OnClick(func() { a.run(toggleImportedDiff, commandTarget{}) })
+		diff := compactToolbarTextButton(c, commandLabel(toggleImportedDiff), "Show Diff").Disabled(diffReason != "").Tooltip(diffReason).OnClick(func() { a.run(toggleImportedDiff, commandTarget{}) })
 		if s.showDiff {
 			diff.Background(p.theme.Accent)
 		}
@@ -124,7 +118,7 @@ func (a *Workspace) patchReviewToolbar(c *ui.Context, p tokens) {
 			text string
 		}{{selectImportedAll, "Select All"}, {clearImportedSelection, "Clear"}} {
 			reason := a.disabledFor(action.id, commandTarget{})
-			patchToolButton(c, commandLabel(action.id), action.text).Disabled(reason != "").Tooltip(reason).OnClick(func() { a.run(action.id, commandTarget{}) })
+			compactToolbarTextButton(c, commandLabel(action.id), action.text).Disabled(reason != "").Tooltip(reason).OnClick(func() { a.run(action.id, commandTarget{}) })
 		}
 	})
 }
