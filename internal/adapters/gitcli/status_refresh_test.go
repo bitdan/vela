@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"vela/internal/domain"
 )
 
 func TestRefreshRepositoryFileListing(t *testing.T) {
@@ -119,6 +121,74 @@ func TestStatusFileListingPreservesNULPaths(t *testing.T) {
 	if err != nil || files.index != entry+"\x00" || files.paths != untracked+"\x00"+staged+"\x00" {
 		t.Fatalf("file listing = %+v, error %v", files, err)
 	}
+}
+
+func TestRefreshRepositoryRejectsWritesWithRacyWorktreeVersion(t *testing.T) {
+	t.Parallel()
+	f := newWorkflow(t)
+	const path = "文件 name.txt"
+	stable := f.read()
+	index := f.git("ls-files", "--stage", "-z")
+	f.write(path, "dirty\n")
+
+	refreshDuringEdit := func(previous domain.Repository, content string) domain.Repository {
+		t.Helper()
+		edited := false
+		f.g.openWorktreeFile = func(dir *os.Root, name string) (worktreeContentFile, error) {
+			file, err := openWorktreeContent(dir, name)
+			if err != nil || name != path {
+				return file, err
+			}
+			return worktreeFileWithReadHook{File: file, beforeRead: func() {
+				if !edited {
+					f.write(path, content)
+					edited = true
+				}
+			}}, nil
+		}
+		defer func() { f.g.openWorktreeFile = nil }()
+		refreshed, err := f.g.RefreshRepository(t.Context(), previous)
+		if err != nil || !edited {
+			t.Fatalf("refresh during hashing: edit happened = %t, error = %v", edited, err)
+		}
+		if refreshed.Head != stable.Head || refreshed.IndexVersion != stable.IndexVersion ||
+			!strings.HasPrefix(refreshed.WorktreeVersion, "racy:") || refreshed.WorktreeVersion == previous.WorktreeVersion {
+			t.Fatalf("unexpected refresh identities: HEAD %q, index %q, worktree %q", refreshed.Head, refreshed.IndexVersion, refreshed.WorktreeVersion)
+		}
+		return refreshed
+	}
+	first := refreshDuringEdit(stable, "edited during the first hash\n")
+	const final = "edited again during the second hash\n"
+	second := refreshDuringEdit(first, final)
+
+	op := domain.RepositoryOperation{Kind: domain.ResetRevision, Source: stable.Head, Mode: "Hard"}
+	if err := f.g.ExecuteRepositoryOperation(t.Context(), second, op); !errors.Is(err, ErrStaleIndex) {
+		t.Fatalf("reset with racy worktree version = %v, want %v", err, ErrStaleIndex)
+	}
+	if f.git("rev-parse", "HEAD") != stable.Head || f.git("ls-files", "--stage", "-z") != index {
+		t.Fatal("rejected reset changed HEAD or index")
+	}
+	data, err := os.ReadFile(filepath.Join(f.root, path))
+	if err != nil || string(data) != final {
+		t.Fatalf("worktree after rejected reset = %q, error = %v", data, err)
+	}
+	refreshed, err := f.g.RefreshRepository(t.Context(), second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.g.verifyWorktree(t.Context(), refreshed); err != nil {
+		t.Fatalf("quiet refresh failed worktree verification: %v", err)
+	}
+}
+
+type worktreeFileWithReadHook struct {
+	*os.File
+	beforeRead func()
+}
+
+func (f worktreeFileWithReadHook) Read(p []byte) (int, error) {
+	f.beforeRead()
+	return f.File.Read(p)
 }
 
 func TestWorktreeVersionChangesWithIdenticalSizeAndMtime(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 type Executor struct {
 	write                sync.Mutex
 	worktreeFingerprints worktreeFingerprints
+	openWorktreeFile     func(*os.Root, string) (worktreeContentFile, error)
 }
 
 func New() *Executor { return &Executor{} }

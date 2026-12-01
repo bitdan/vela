@@ -17,12 +17,18 @@ import (
 	"time"
 )
 
+var errWorktreeChangedDuringHash = errors.New("worktree changed during content hashing")
+
 func (g *Executor) worktreeVersion(ctx context.Context, root string) (string, error) {
 	files, err := g.readRepositoryFiles(ctx, root)
 	if err != nil {
 		return "", err
 	}
-	return g.worktreeVersionWithFiles(ctx, root, files)
+	version, err := g.worktreeVersionWithFiles(ctx, root, files)
+	if err == errWorktreeChangedDuringHash {
+		return "", ErrStaleIndex
+	}
+	return version, err
 }
 
 func (g *Executor) worktreeVersionWithFiles(ctx context.Context, root string, files repositoryFiles) (string, error) {
@@ -41,9 +47,11 @@ func (g *Executor) worktreeVersionWithFiles(ctx context.Context, root string, fi
 	}
 	stamp, closeStampReader := newWorktreeStampReader(dir)
 	defer closeStampReader()
-	scan := worktreeScan{dir: dir, stamp: stamp, open: func(name string) (*os.File, error) {
-		return openWorktreeContent(dir, name)
-	}}
+	open := func(name string) (worktreeContentFile, error) { return openWorktreeContent(dir, name) }
+	if g.openWorktreeFile != nil {
+		open = func(name string) (worktreeContentFile, error) { return g.openWorktreeFile(dir, name) }
+	}
+	scan := worktreeScan{dir: dir, stamp: stamp, open: open}
 	previous := g.worktreeFingerprints.load(rootInfo)
 	fingerprint, version, err := scan.fingerprint(ctx, files.paths, gitlinks, time.Now(), previous)
 	if err != nil {
@@ -160,7 +168,12 @@ func (e worktreeFileEntry) racy(reference time.Time) bool {
 type worktreeScan struct {
 	dir   *os.Root
 	stamp worktreeStampReader
-	open  func(string) (*os.File, error)
+	open  func(string) (worktreeContentFile, error)
+}
+
+type worktreeContentFile interface {
+	io.ReadCloser
+	Stat() (os.FileInfo, error)
 }
 
 func (s worktreeScan) fingerprint(ctx context.Context, paths, gitlinks string, started time.Time, previous worktreeFingerprint) (worktreeFingerprint, string, error) {
@@ -249,6 +262,12 @@ func (s worktreeScan) fingerprint(ctx context.Context, paths, gitlinks string, s
 			buffer = make([]byte, 32*1024)
 		}
 		if err := s.hashContent(ctx, digest, entry, buffer); err != nil {
+			if err == ErrStaleIndex {
+				if err := ctx.Err(); err != nil {
+					return next, "", err
+				}
+				return next, "", errWorktreeChangedDuringHash
+			}
 			return next, "", err
 		}
 	}
