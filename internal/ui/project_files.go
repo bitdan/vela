@@ -228,10 +228,14 @@ func (a *Workspace) runProjectFile(id commandID, t commandTarget) {
 		s.destination = t.file.Path
 	case commandProjectCopyTo, commandProjectMoveTo:
 		s.op.Action = domain.CopyProjectPath
+		directory := path.Dir(t.file.Path)
 		if id == commandProjectMoveTo {
 			s.op.Action = domain.MoveProjectPath
+			if t.projectMoveDirectory != "" {
+				directory = t.projectMoveDirectory
+			}
 		}
-		s.transfer = newProjectTransfer(a.repo().projectTree, path.Dir(t.file.Path))
+		s.transfer = newProjectTransfer(a.repo().projectTree, directory)
 	case deleteFile:
 		s.op.Action = domain.TrashProjectPath
 	case addIgnore:

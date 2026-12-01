@@ -38,23 +38,27 @@ func newProjectTransfer(tree projectTreeData, directory string) *projectTransfer
 }
 
 func (s *projectTransfer) destination(source domain.ProjectPathSnapshot) (string, string) {
-	dir := strings.TrimRight(filepath.ToSlash(s.directory), "/")
-	if s.directory == "" {
+	return projectTransferDestination(s.directory, source.Path, source.Directory)
+}
+
+func projectTransferDestination(directory, source string, folder bool) (string, string) {
+	if directory == "" {
 		return "", "Enter a destination directory"
 	}
+	dir := strings.TrimRight(filepath.ToSlash(directory), "/")
 	if !fs.ValidPath(dir) || strings.ContainsAny(dir, "\\:\x00\r\n") {
 		return "", "Enter a directory relative to the project root"
 	}
-	if strings.EqualFold(path.Dir(source.Path), dir) {
+	if strings.EqualFold(path.Dir(source), dir) {
 		return "", "Choose a different destination directory"
 	}
-	if source.Directory && projectPathContains(source.Path, dir) {
+	if folder && projectPathContains(source, dir) {
 		return "", "Choose a destination outside the source directory"
 	}
 	if dir == "." {
-		return path.Base(source.Path), ""
+		return path.Base(source), ""
 	}
-	return dir + "/" + path.Base(source.Path), ""
+	return dir + "/" + path.Base(source), ""
 }
 
 func (s *projectTransfer) children(dir string) []string {

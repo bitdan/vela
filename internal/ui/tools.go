@@ -224,12 +224,16 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 		r.projectReady = true
 	}
 	r.project.List.Selected = &r.projectIndex
+	r.project.List.DragRows = a.projectDragRows(r, repo.Root)
 	folderPrefix(c, p, &r.project)
-	selectedFile := func() (domain.File, bool) {
+	selectedItem := func() string {
 		if r.projectIndex < 0 || r.projectIndex >= r.project.Rows() {
-			return domain.File{}, false
+			return ""
 		}
-		f, ok := byPath[r.project.Item(r.projectIndex)]
+		return r.project.Item(r.projectIndex)
+	}
+	selectedFile := func() (domain.File, bool) {
+		f, ok := byPath[selectedItem()]
 		return f, ok
 	}
 	list := ui.Outline(c, &r.project, []string{"."}, func(item string) []string { return children[item] }, func(item string) {
@@ -255,7 +259,7 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 			if _, ok := byPath[path.Join(item, "go.mod")]; ok || item == "." {
 				kind = moduleNode
 			}
-			ui.Row(c).Height(rowHeight).Grow(1).Gap(gap).AlignItems(ui.Center).ContextMenu(func(m *ui.Menu) {
+			row := ui.Row(c).Height(rowHeight).Grow(1).Gap(gap).AlignItems(ui.Center).ContextMenu(func(m *ui.Menu) {
 				a.projectMenu(m, commandTarget{source: "project", file: domain.File{Path: item}}, true)
 			}).Children(func() {
 				folderIcon(c, p, kind)
@@ -271,6 +275,7 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 					name.Bold()
 				}
 			})
+			a.projectDropFolder(row, p, item)
 		}
 	}).Grow(1).FillWidth().Label("Project tree").ContextMenu(func(m *ui.Menu) {
 		if file, ok := selectedFile(); ok {
@@ -284,8 +289,16 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 			a.run(openCode, commandTarget{source: "project", file: file, focusEditor: true})
 		}
 	}
+	activateSelected := func() {
+		item := selectedItem()
+		if file, ok := byPath[item]; ok {
+			a.run(openCode, commandTarget{source: "project", file: file, focusEditor: true})
+		} else if item != "" {
+			a.run(toggleProjectFolder, commandTarget{source: "project", file: domain.File{Path: item}})
+		}
+	}
 	// MyGo submits a double-click on press, then focuses the list when the
-	// row handles release. Open the editor after that selection input.
+	// row handles release. Wait for release so the press can become a drag.
 	list.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
 			r.projectNavigation++
@@ -293,28 +306,31 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 		}
 		switch {
 		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
-			r.projectPointerDown, r.projectPointerOpen = true, ""
+			r.projectPointerDown, r.projectPointerDragged, r.projectPointerItem = true, false, ""
 		case ev.Kind == ui.InputPointerUp && ev.Button == 0:
 			r.projectPointerDown = false
 			if ev.Canceled {
-				r.projectPointerOpen = ""
+				r.projectPointerItem = ""
 			}
 		case ev.Kind == ui.InputKeyDown:
-			r.projectPointerDown, r.projectPointerOpen = false, ""
+			r.projectPointerDown, r.projectPointerDragged, r.projectPointerItem = false, false, ""
 		}
 	}).OnSubmit(func() {
+		if r.projectPointerDragged {
+			return
+		}
 		if !r.projectPointerDown {
-			openSelectedFile()
-		} else if file, ok := selectedFile(); ok {
-			r.projectPointerOpen = file.Path
+			activateSelected()
+		} else {
+			r.projectPointerItem = selectedItem()
 		}
 	}).OnShortcut(0, ui.KeyF4, openSelectedFile)
-	if !r.projectPointerDown && r.projectPointerOpen != "" {
+	if !r.projectPointerDown && r.projectPointerItem != "" {
 		list.SetChanged().OnChange(func() {
-			name := r.projectPointerOpen
-			r.projectPointerOpen = ""
-			if file, ok := selectedFile(); ok && file.Path == name {
-				openSelectedFile()
+			item := r.projectPointerItem
+			r.projectPointerItem = ""
+			if selectedItem() == item {
+				activateSelected()
 			}
 		})
 	}
@@ -351,9 +367,6 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 		target := commandTarget{source: "project", file: domain.File{Path: r.project.Item(r.projectIndex)}}
 		list.OnShortcut(0, ui.KeyF5, func() { a.run(commandProjectCopyTo, target) }).
 			OnShortcut(0, ui.KeyF6, func() { a.run(commandProjectMoveTo, target) })
-		if _, file := byPath[target.file.Path]; !file && list.Submitted() {
-			a.run(toggleProjectFolder, target)
-		}
 		for _, binding := range []struct {
 			id   commandID
 			mods ui.Modifiers

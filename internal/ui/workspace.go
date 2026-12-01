@@ -60,7 +60,8 @@ type repoView struct {
 	projectLocate                                     string
 	projectNavigation                                 uint64
 	projectFocus, projectPointerDown                  bool
-	projectPointerOpen                                string
+	projectPointerDragged                             bool
+	projectPointerItem                                string
 	emptyEditorFocus                                  bool
 	projectScratch                                    int
 	shelfExpanded                                     map[int]bool

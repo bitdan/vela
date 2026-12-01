@@ -76,6 +76,8 @@ type commandTarget struct {
 	editorState       *editor.State
 	focusEditor       bool
 	projectFileOpen   *projectFileNavigation
+
+	projectMoveDirectory string
 }
 
 var commands = map[commandID]string{
