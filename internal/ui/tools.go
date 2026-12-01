@@ -185,12 +185,17 @@ func buildProjectTree(files []domain.File, directories ...string) projectTreeDat
 	return projectTreeData{children: children, byPath: byPath}
 }
 
+func (a *Workspace) projectTree() projectTreeData {
+	repo := a.Model.Active().Repository
+	if repo.Root == "" {
+		return buildProjectTree(projectFiles(repo))
+	}
+	return a.repo().projectTree
+}
+
 func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	r, repo := a.repo(), a.Model.Active().Repository
-	tree := r.projectTree
-	if repo.Root == "" {
-		tree = buildProjectTree(projectFiles(repo))
-	}
+	tree := a.projectTree()
 	children, byPath := tree.children, tree.byPath
 	canLocate := false
 	if entry := a.activeDocument(); entry != nil {
@@ -251,6 +256,13 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 				a.projectMenu(m, commandTarget{source: "project", file: domain.File{Path: item}}, true)
 			}).Children(func() {
 				folderIcon(c, p, kind)
+				if item == "." && repo.Root != "" {
+					ui.RichText(c,
+						ui.Span{Text: label, Weight: 700},
+						ui.Span{Text: "  " + repo.Root, Color: p.theme.TextMuted},
+					).Label("Project folder " + label).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(repo.Root)
+					return
+				}
 				name := ui.Text(c, label).Label("Project folder " + label).SingleLine().Ellipsis("…")
 				if kind == moduleNode {
 					name.Bold()
@@ -298,6 +310,9 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	}
 	if r.projectIndex >= 0 && r.projectIndex < r.project.Rows() {
 		target := commandTarget{source: "project", file: domain.File{Path: r.project.Item(r.projectIndex)}}
+		if _, file := byPath[target.file.Path]; !file && list.Submitted() {
+			a.run(toggleProjectFolder, target)
+		}
 		for _, binding := range []struct {
 			id   commandID
 			mods ui.Modifiers

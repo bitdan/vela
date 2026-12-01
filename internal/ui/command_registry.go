@@ -57,6 +57,8 @@ const (
 	applyIncomingBlock commandID = "merge.apply-incoming-block"
 	saveMergeResult    commandID = "merge.save-result"
 	closeMergeEditor   commandID = "merge.close-editor"
+
+	toggleProjectFolder commandID = "project.toggle-folder"
 )
 
 type commandTarget struct {
@@ -120,6 +122,7 @@ var commands = map[commandID]string{
 	focusBranchSearch: "Search Branches",
 	showSearch:        "Search Everywhere", showSearchActions: "Search Actions", toggleBranches: "Toggle Branches", toggleDetails: "Toggle Commit Details",
 	goToFile: "Go to File", showRecentFiles: "Recent Files", focusProject: "Project Navigation",
+	toggleProjectFolder: "Toggle Project Folder",
 	toggleMainMenu:      "Main menu",
 	expandBranchFolders: "Expand Branch Folders", collapseBranchFolders: "Collapse Branch Folders",
 	showLoading: "Show mock loading", showError: "Show mock error", retryHistory: "Retry history",

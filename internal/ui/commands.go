@@ -16,6 +16,12 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	if target.refOID != "" && comparisonRefOID(repository, target.source) != target.refOID {
 		return "Reference changed. Reopen the selector to refresh it"
 	}
+	if id == toggleProjectFolder {
+		if target.source != "project" || len(a.projectTree().children[target.file.Path]) == 0 {
+			return "Select a Project folder with children"
+		}
+		return ""
+	}
 	if (id == compareCurrentBranch || id == missingBranchCommits) && isCurrentComparisonRef(repository, target.source) {
 		return "Already on the selected branch"
 	}
@@ -645,6 +651,13 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 	case focusProject:
 		a.run(openProject, commandTarget{})
 		a.repo().projectFocus = true
+	case toggleProjectFolder:
+		open := &a.repo().project.Open
+		if open.Has(target.file.Path) {
+			open.Remove(target.file.Path)
+		} else {
+			open.Add(target.file.Path)
+		}
 	case toggleBranches:
 		a.Layout.HideBranches = !a.Layout.HideBranches
 	case toggleDetails:
