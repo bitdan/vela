@@ -56,7 +56,7 @@ type repoView struct {
 	projectTree                                       projectTreeData
 	shelf                                             ui.ListState
 	projectIndex, shelfIndex                          int
-	projectReady, projectShowPaths                    bool
+	projectReady, projectShowPaths, projectCompact    bool
 	projectLocate                                     string
 	projectNavigation                                 uint64
 	projectFocus, projectPointerDown                  bool
@@ -259,6 +259,7 @@ func newRepoView(repo domain.Repository, layout application.Layout) repoView {
 	r.branchResultIndex = -1
 	r.detailsBranches.index = -1
 	r.projectIndex, r.shelfIndex = -1, -1
+	r.projectCompact = true
 	r.shelfExpanded = make(map[int]bool)
 	applyLogSettings(r, layout.VersionControl.Log)
 	r.logTopo = repo.Root != ""

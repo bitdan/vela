@@ -19,9 +19,15 @@ const projectFileResultContents = "Project file operation fixture\n"
 
 func newProjectFileResultTester(t *testing.T, dark bool) (*Workspace, *native.Tester, domain.Repository) {
 	t.Helper()
+	// Keep dest visible as a separate directory for the file and drag tests.
+	return newProjectFileResultTesterWithFiles(t, dark, projectTreeFile, "dest/overview.txt", "dest/deep/existing.txt")
+}
+
+func newProjectFileResultTesterWithFiles(t *testing.T, dark bool, files ...string) (*Workspace, *native.Tester, domain.Repository) {
+	t.Helper()
 	fixture := t.TempDir()
 	root := filepath.Join(fixture, "vela-project")
-	for _, name := range []string{"src/sample.txt", "dest/deep/existing.txt"} {
+	for _, name := range files {
 		absolute := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(absolute), 0755); err != nil {
 			t.Fatal(err)

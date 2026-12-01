@@ -134,7 +134,9 @@ func (a *Workspace) installRepository(repo domain.Repository) int {
 		view.split, view.splitMoved, view.splitSize, view.splitVertical = oldView.split, oldView.splitMoved, oldView.splitSize, oldView.splitVertical
 		view.toolPage, view.console, view.consoleOpen = oldView.toolPage, oldView.console, oldView.consoleOpen
 		view.project, view.projectReady, view.projectShowPaths = oldView.project, oldView.projectReady, oldView.projectShowPaths
+		view.projectCompact = oldView.projectCompact
 		view.projectIndex, view.projectNavigation = oldView.projectIndex, oldView.projectNavigation
+		view.reconcileProjectCompaction(oldView.projectTree.compact)
 		view.commitGroup, view.historyGroup = oldView.commitGroup, oldView.historyGroup
 		view.changelistFilter = oldView.changelistFilter
 		view.historyHideDetails, view.historyPreview = oldView.historyHideDetails, oldView.historyPreview

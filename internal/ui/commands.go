@@ -673,6 +673,8 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		} else {
 			open.Add(target.file.Path)
 		}
+	case toggleProjectCompact:
+		a.repo().toggleProjectCompaction(a.projectTree())
 	case toggleBranches:
 		a.Layout.HideBranches = !a.Layout.HideBranches
 	case toggleDetails:

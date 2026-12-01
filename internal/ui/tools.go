@@ -134,6 +134,7 @@ func projectFiles(repo domain.Repository) []domain.File {
 type projectTreeData struct {
 	children map[string][]string
 	byPath   map[string]domain.File
+	compact  compactProjectTree
 }
 
 func buildProjectTree(files []domain.File, directories ...string) projectTreeData {
@@ -182,7 +183,9 @@ func buildProjectTree(files []domain.File, directories ...string) projectTreeDat
 			}
 		})
 	}
-	return projectTreeData{children: children, byPath: byPath}
+	tree := projectTreeData{children: children, byPath: byPath}
+	tree.compact = tree.compactDirectories()
+	return tree
 }
 
 func (a *Workspace) projectTree() projectTreeData {
@@ -197,6 +200,10 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	r, repo := a.repo(), a.Model.Active().Repository
 	tree := a.projectTree()
 	children, byPath := tree.children, tree.byPath
+	var compact compactProjectTree
+	if r.projectCompact {
+		compact = tree.compact
+	}
 	canLocate := false
 	if entry := a.activeDocument(); entry != nil {
 		_, canLocate = byPath[entry.path]
@@ -209,7 +216,7 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	}
 	if r.projectLocate != "" {
 		r.project.Open.Add(".")
-		for folder := path.Dir(r.projectLocate); folder != "."; folder = path.Dir(folder) {
+		for folder := path.Dir(compact.row(r.projectLocate)); folder != "."; folder = path.Dir(folder) {
 			r.project.Open.Add(folder)
 		}
 	}
@@ -226,17 +233,17 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	r.project.List.Selected = &r.projectIndex
 	r.project.List.DragRows = a.projectDragRows(r, repo.Root)
 	folderPrefix(c, p, &r.project)
-	selectedItem := func() string {
-		if r.projectIndex < 0 || r.projectIndex >= r.project.Rows() {
-			return ""
-		}
-		return r.project.Item(r.projectIndex)
-	}
+	selectedItem := r.selectedProjectItem
 	selectedFile := func() (domain.File, bool) {
 		f, ok := byPath[selectedItem()]
 		return f, ok
 	}
-	list := ui.Outline(c, &r.project, []string{"."}, func(item string) []string { return children[item] }, func(item string) {
+	list := ui.Outline(c, &r.project, []string{"."}, func(item string) []string {
+		if projected := compact.children[item]; projected != nil {
+			return projected
+		}
+		return children[item]
+	}, func(item string) {
 		if file, ok := byPath[item]; ok {
 			label := path.Base(item)
 			if r.projectShowPaths {
@@ -252,11 +259,11 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 				row.SetChanged().OnChange(func() { a.run(previewProjectFile, commandTarget{source: "project", file: file}) })
 			}
 		} else {
-			label, kind := path.Base(item), folderNode
+			label, kind := compact.label(item), folderNode
 			if item == "." {
 				label = repo.Name
 			}
-			if _, ok := byPath[path.Join(item, "go.mod")]; ok || item == "." {
+			if tree.isModule(item) {
 				kind = moduleNode
 			}
 			row := ui.Row(c).Height(rowHeight).Grow(1).Gap(gap).AlignItems(ui.Center).ContextMenu(func(m *ui.Menu) {
@@ -271,6 +278,9 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 					return
 				}
 				name := ui.Text(c, label).Label("Project folder " + label).SingleLine().Ellipsis("…")
+				if compact.starts[item] != "" {
+					name.Tooltip(item)
+				}
 				if kind == moduleNode {
 					name.Bold()
 				}
@@ -345,8 +355,9 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 		r.projectFocus = false
 	}
 	if r.projectLocate != "" {
+		item := compact.row(r.projectLocate)
 		for i := range r.project.Rows() {
-			if r.project.Item(i) == r.projectLocate {
+			if r.project.Item(i) == item {
 				r.project.List.Choose(i)
 				r.project.List.ScrollTo(i, ui.Center)
 				break

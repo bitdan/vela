@@ -55,6 +55,7 @@ func (a *Workspace) projectToolbar(c *ui.Context, p tokens, folders map[string][
 		})
 		commitIcon(c, projectViewIcon, "Project View Options").Tooltip("Project View Options").Menu(func(m *ui.Menu) {
 			logCheck(m, "Show File Paths", &r.projectShowPaths)
+			a.menuNamed(m, toggleProjectCompact, commandTarget{source: "project"}, commandLabel(toggleProjectCompact), "").Checked(r.projectCompact)
 		})
 		a.panelAction(c, toggleCommit, "−")
 	})

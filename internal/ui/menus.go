@@ -179,7 +179,7 @@ func commandLabel(id commandID) string {
 
 var branchCompareMenuIcon, _ = mygo.NewMenuIconSVG(commitIcons[previewDiff], true)
 
-func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, label, reason string) {
+func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, label, reason string) *ui.MenuItem {
 	if reason == "" {
 		reason = a.disabledFor(id, target)
 	}
@@ -266,6 +266,7 @@ func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, la
 	if item.Chosen() {
 		a.pending = func() { a.run(id, target) }
 	}
+	return item
 }
 
 func (a *Workspace) menuGroup(m *ui.Menu, target commandTarget, ids ...commandID) {
