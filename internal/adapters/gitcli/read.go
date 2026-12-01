@@ -2,6 +2,7 @@ package gitcli
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -69,7 +70,11 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 		return repo, err
 	}
 	repo.WorktreeVersion, err = g.worktreeVersionWithFiles(ctx, repo.Root, files)
-	if err != nil {
+	if err == errWorktreeChangedDuringHash {
+		// Only a repository read can publish this version. A fresh write
+		// check produces a hex digest or rejects another concurrent edit.
+		repo.WorktreeVersion = "racy:" + rand.Text()
+	} else if err != nil {
 		return repo, err
 	}
 	repo.Staged, repo.Working, err = g.readStatus(ctx, repo.Root)

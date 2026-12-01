@@ -253,7 +253,7 @@ func countedWorktreeScan(t *testing.T, root string) (*os.Root, map[string]int, w
 	stamp, closeStampReader := newWorktreeStampReader(dir)
 	t.Cleanup(closeStampReader)
 	reads := make(map[string]int)
-	return dir, reads, worktreeScan{dir: dir, stamp: stamp, open: func(name string) (*os.File, error) {
+	return dir, reads, worktreeScan{dir: dir, stamp: stamp, open: func(name string) (worktreeContentFile, error) {
 		reads[name]++
 		return openWorktreeContent(dir, name)
 	}}
