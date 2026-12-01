@@ -15,13 +15,16 @@ type diffHunkCount struct {
 	count                   int
 }
 
-func (cached *diffHunkCount) forDiff(diff *editor.DiffState) int {
+func (cached *diffHunkCount) forDiff(diff *editor.DiffState) (count int, comparing bool) {
 	old, next := diff.Old, diff.New
 	oldVersion, nextVersion := old.Version(), next.Version()
 	if cached.old != old || cached.next != next || cached.oldVersion != oldVersion || cached.nextVersion != nextVersion {
+		if diff.Comparing() {
+			return 0, true
+		}
 		*cached = diffHunkCount{old: old, next: next, oldVersion: oldVersion, nextVersion: nextVersion, count: len(diff.Hunks())}
 	}
-	return cached.count
+	return cached.count, false
 }
 
 func (a *Workspace) previewTab(c *ui.Context, p tokens, entry tab) {
@@ -79,7 +82,7 @@ func (a *Workspace) diffToolbar(c *ui.Context, p tokens, entry *tab) {
 			ui.ButtonBase(c.Key(label)).Size(24, 24).Center().Label(label).Tooltip(label).Disabled(disabled).
 				Children(func() { ui.Text(c, glyph) }).OnClick(action)
 		}
-		count := entry.diffHunks.forDiff(diff)
+		count, comparing := entry.diffHunks.forDiff(diff)
 		step := func(delta int) {
 			current, inside := diff.CurrentHunk()
 			if !inside && delta > 0 {
@@ -108,7 +111,11 @@ func (a *Workspace) diffToolbar(c *ui.Context, p tokens, entry *tab) {
 			}
 		}
 		ui.Box(c).Grow(1)
-		ui.Text(c, fmt.Sprintf("%d differences", count)).FontSize(p.textSize(smallText))
+		message := "Comparing…"
+		if !comparing {
+			message = fmt.Sprintf("%d differences", count)
+		}
+		ui.Text(c, message).FontSize(p.textSize(smallText))
 		button("◫", "Side-by-side Diff", diff.Layout == editor.DiffSplit, func() { diff.Layout = editor.DiffSplit })
 		button("▤", "Unified Diff", diff.Layout == editor.DiffUnified, func() { diff.Layout = editor.DiffUnified })
 	})

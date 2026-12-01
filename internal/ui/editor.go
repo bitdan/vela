@@ -291,9 +291,13 @@ func (a *Workspace) editor(c *ui.Context, p tokens) {
 		})
 		divider(c, p)
 		if r.preview != nil {
-			a.diffToolbar(c, p, r.preview)
-			r.preview.diff.Font, r.preview.diff.TabSize = a.editorPreferences()
-			editor.DiffView(c.Key("preview:"+r.preview.id), r.preview.diff).Grow(1).FillWidth()
+			entry := r.preview
+			controls := ui.Column(c.Key("preview-controls")).FillWidth().Shrink(0)
+			entry.diff.Font, entry.diff.TabSize = a.editorPreferences()
+			// DiffView registers the buffers with the window before the toolbar
+			// queries hunks, so MyGo can compare large buffers in the background.
+			editor.DiffView(c.Key("preview:"+entry.id), entry.diff).Grow(1).FillWidth()
+			controls.Children(func() { a.diffToolbar(c, p, entry) })
 			return
 		}
 		if len(r.tabs) == 0 {

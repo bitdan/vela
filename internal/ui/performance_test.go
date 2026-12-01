@@ -100,16 +100,46 @@ func BenchmarkUIPerformance(b *testing.B) {
 		}
 		var a *Workspace
 		var tester *native.Tester
+		var opened time.Time
+		var ready time.Duration
+		finishComparison := func() {
+			if tester == nil {
+				return
+			}
+			if tester.HasText("Comparing…") {
+				for _, label := range []string{"Previous difference", "Next difference"} {
+					if button, ok := tester.Access(label); !ok || !button.Disabled {
+						b.Fatalf("%s must be disabled while comparing", label)
+					}
+				}
+			}
+			deadline := opened.Add(15 * time.Second)
+			for !tester.HasText("2000 differences") {
+				if time.Now().After(deadline) {
+					b.Fatal("Diff toolbar did not display the completed comparison")
+				}
+				if tester.FramePending() {
+					tester.Frame()
+				} else {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			ready += time.Since(opened)
+		}
 		for b.Loop() {
 			b.StopTimer()
+			finishComparison()
 			a = newWorkspace(false)
 			a.ReadRepositoryFile = readFile
 			tester = newTester(a)
 			b.StartTimer()
+			opened = time.Now()
 			if err := tester.Click(diff.Path); err != nil {
 				b.Fatal(err)
 			}
 		}
+		finishComparison()
+		b.ReportMetric(float64(ready.Nanoseconds())/float64(b.N), "ready-ns/op")
 		preview := a.repo().preview
 		if preview == nil || preview.diff == nil || preview.file != diff || len(preview.diff.Hunks()) != 2_000 {
 			b.Fatalf("Diff preview did not render the 2,000 changes in %s", diff.Path)
