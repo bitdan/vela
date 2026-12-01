@@ -144,7 +144,7 @@ func (a *Workspace) refreshOpenFileViews(root, path string) {
 						}
 						if bufferDiskText(buffer) != file.New {
 							selections, scroll := entry.code.Selections(), entry.code.ScrollY()
-							buffer.Reset(file.New)
+							entry.resetCodeBuffer(file.New)
 							entry.code.SetSelections(selections...)
 							entry.code.SetScrollY(scroll)
 						}

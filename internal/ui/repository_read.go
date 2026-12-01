@@ -13,7 +13,8 @@ import (
 )
 
 type readRequest struct {
-	cancel context.CancelFunc
+	cancel         context.CancelFunc
+	projectPreview *projectPreviewOpen
 }
 
 func stopRead(request **readRequest) {
@@ -175,7 +176,7 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 	switch id {
 	case showBlame:
 		source = "blame:" + a.blameRevision(target)
-	case openCode, openRightSplit:
+	case openCode, openRightSplit, previewProjectFile:
 		if id == openRightSplit && target.tabID != "" && a.repo().tabIndex(target.tabID) >= 0 {
 			a.splitTab(target.tabID, false, false)
 			return
@@ -204,6 +205,9 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 	stopRead(&a.repositoryFileRead)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	request := &readRequest{cancel: cancel}
+	if id == previewProjectFile {
+		request.projectPreview = &projectPreviewOpen{path: file.Path}
+	}
 	a.repositoryFileRead = request
 	var comparison *branchComparisonDialog
 	if target.tabID != "" {
@@ -257,6 +261,20 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 			a.openCode(source, resolved)
 		case openCode:
 			a.openCode("project", resolved)
+			if target.focusEditor {
+				a.focusProjectTreeFileEditor()
+			}
+		case previewProjectFile:
+			if _, ok := a.projectTree().byPath[file.Path]; resolved.Path != file.Path || !ok {
+				a.record("Could not preview file · Project file changed")
+				return
+			}
+			if request.projectPreview.keep {
+				a.openCode("project", resolved)
+				a.focusProjectTreeFileEditor()
+			} else {
+				a.openProjectPreviewCode(resolved)
+			}
 		case openRevision:
 			a.openCode("revision:"+source, resolved)
 		case openRightSplit:

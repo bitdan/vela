@@ -38,6 +38,7 @@ func (a *Workspace) SessionSnapshot() application.WorkspaceSnapshot {
 		if s.Commit >= 0 && s.Commit < len(s.Repository.History) {
 			repo.Commit = s.Repository.History[s.Commit].Hash
 		}
+		hasProjectPreview := false
 		for _, tab := range r.tabs {
 			if tab.comparison != nil {
 				if tab.comparison.mode == "committed" {
@@ -45,7 +46,8 @@ func (a *Workspace) SessionSnapshot() application.WorkspaceSnapshot {
 				}
 				continue
 			}
-			saved := application.TabSnapshot{Source: tab.source, Path: tab.path, Code: tab.code != nil, Pinned: tab.pinned}
+			saved := application.TabSnapshot{Source: tab.source, Path: tab.path, Code: tab.code != nil, Pinned: tab.pinned, ProjectPreview: tab.isProjectPreview()}
+			hasProjectPreview = hasProjectPreview || saved.ProjectPreview
 			identitySource := tab.source
 			for _, prefix := range []string{"revision:", "local:", "before:"} {
 				identitySource = strings.TrimPrefix(identitySource, prefix)
@@ -73,10 +75,19 @@ func (a *Workspace) SessionSnapshot() application.WorkspaceSnapshot {
 		}) {
 			repo.Tabs = append(repo.Tabs, application.TabSnapshot{Source: split.source, Path: split.path, Code: true, Pinned: split.pinned, Cursor: split.code.Cursor(), ScrollY: split.code.ScrollY(), Draft: a.snapshotEditorDraft(s.Repository.Root, split)})
 		}
+		pendingActive := r.pendingActiveTab
 		for _, pending := range r.pendingTabs {
 			if !slices.ContainsFunc(repo.Tabs, func(t application.TabSnapshot) bool {
 				return t.Source == pending.Source && t.Path == pending.Path && t.Code == pending.Code
 			}) {
+				pending.ProjectPreview = isSavedProjectPreview(pending)
+				if pending.ProjectPreview && hasProjectPreview {
+					if pendingActive == "code:project:"+pending.Path {
+						pendingActive = ""
+					}
+					continue
+				}
+				hasProjectPreview = hasProjectPreview || pending.ProjectPreview
 				pending.Bookmarks = slices.Clone(pending.Bookmarks)
 				pending.Comparison = cloneComparisonSnapshot(pending.Comparison)
 				pending.Draft = cloneEditorDraft(pending.Draft)
@@ -86,8 +97,8 @@ func (a *Workspace) SessionSnapshot() application.WorkspaceSnapshot {
 		if len(r.tabs) > 0 && (r.tabs[r.active].comparison == nil || r.tabs[r.active].comparison.mode == "committed") {
 			repo.ActiveTab = r.tabs[r.active].id
 		}
-		if r.pendingActiveTab != "" {
-			repo.ActiveTab = r.pendingActiveTab
+		if pendingActive != "" {
+			repo.ActiveTab = pendingActive
 		}
 		out.Repositories = append(out.Repositories, repo)
 	}
@@ -139,7 +150,7 @@ func (a *Workspace) RestoreSession(snapshot application.WorkspaceSnapshot) {
 				continue
 			}
 			if entry.Code {
-				a.openCode(entry.Source, file)
+				a.openSavedCode(entry, file)
 				a.restoreEditorMetadata(&r.tabs[r.active], entry)
 				code := r.tabs[r.active].code
 				cursor := max(0, min(entry.Cursor, len(file.New)))
@@ -157,6 +168,14 @@ func (a *Workspace) RestoreSession(snapshot application.WorkspaceSnapshot) {
 		a.activate(saved.ActiveTab)
 	}
 	a.Model.Switch(active)
+}
+
+func (a *Workspace) openSavedCode(saved application.TabSnapshot, file domain.File) {
+	a.openCodeTab(saved.Source, file, isSavedProjectPreview(saved))
+}
+
+func isSavedProjectPreview(saved application.TabSnapshot) bool {
+	return saved.ProjectPreview && saved.Code && saved.Source == "project" && !saved.Pinned && saved.Draft == nil
 }
 
 func cloneRepositorySnapshot(saved application.RepositorySnapshot) application.RepositorySnapshot {

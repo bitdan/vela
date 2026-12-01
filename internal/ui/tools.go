@@ -238,12 +238,15 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 			if r.projectShowPaths {
 				label = item
 			}
-			ui.Row(c).Height(rowHeight).Grow(1).Gap(gap).AlignItems(ui.Center).
+			row := ui.Row(c).Height(rowHeight).Grow(1).Gap(gap).AlignItems(ui.Center).
 				ContextMenu(func(m *ui.Menu) { a.fileMenu(m, "project", file) }).Children(func() {
 				fileIcon(c, p, item, file.Status)
 				ui.Text(c, label).Label(item).Tooltip(item).SingleLine().Ellipsis("…").
 					TextColor(fileStatusColor(p, &a.Layout.VersionControl.Colors, file.Status))
 			})
+			if row.RowClicked() && !row.RowDoubleClicked() {
+				row.SetChanged().OnChange(func() { a.run(previewProjectFile, commandTarget{source: "project", file: file}) })
+			}
 		} else {
 			label, kind := path.Base(item), folderNode
 			if item == "." {
@@ -276,6 +279,41 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 			a.projectMenu(m, commandTarget{source: "project", file: domain.File{Path: r.project.Item(r.projectIndex)}}, true)
 		}
 	})
+	openSelectedFile := func() {
+		if file, ok := selectedFile(); ok {
+			a.run(openCode, commandTarget{source: "project", file: file, focusEditor: true})
+		}
+	}
+	// MyGo submits a double-click on press, then focuses the list when the
+	// row handles release. Open the editor after that selection input.
+	list.ObserveInput(func(ev ui.InputEvent) {
+		switch {
+		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
+			r.projectPointerDown, r.projectPointerOpen = true, ""
+		case ev.Kind == ui.InputPointerUp && ev.Button == 0:
+			r.projectPointerDown = false
+			if ev.Canceled {
+				r.projectPointerOpen = ""
+			}
+		case ev.Kind == ui.InputKeyDown:
+			r.projectPointerDown, r.projectPointerOpen = false, ""
+		}
+	}).OnSubmit(func() {
+		if !r.projectPointerDown {
+			openSelectedFile()
+		} else if file, ok := selectedFile(); ok {
+			r.projectPointerOpen = file.Path
+		}
+	}).OnShortcut(0, ui.KeyF4, openSelectedFile)
+	if !r.projectPointerDown && r.projectPointerOpen != "" {
+		list.SetChanged().OnChange(func() {
+			name := r.projectPointerOpen
+			r.projectPointerOpen = ""
+			if file, ok := selectedFile(); ok && file.Path == name {
+				openSelectedFile()
+			}
+		})
+	}
 	if list.FocusWithin() {
 		a.markShortcutScope(application.KeymapList)
 	}
@@ -298,9 +336,6 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	}
 	if file, ok := selectedFile(); ok {
 		target := commandTarget{source: "project", file: file}
-		if list.Submitted() || r.project.List.Shortcut(c, 0, ui.KeyF4) {
-			a.run(openCode, target)
-		}
 		if r.project.List.Shortcut(c, ui.Shift, ui.KeyEnter) {
 			a.run(openRightSplit, target)
 		}

@@ -163,7 +163,7 @@ func (a *Workspace) restoreLoadedRepository() {
 				}
 			} else {
 				if entry.Code {
-					a.openCode(entry.Source, file)
+					a.openSavedCode(entry, file)
 					a.restoreEditorDraft(&r.tabs[r.active], entry)
 					a.restoreEditorMetadata(&r.tabs[r.active], entry)
 				} else {
@@ -195,4 +195,5 @@ func (a *Workspace) restoreLoadedRepository() {
 func (a *Workspace) cancelSessionNavigation() {
 	stopRead(&a.sessionRestore)
 	a.repo().pendingActiveTab = ""
+	a.cancelProjectTreePreview()
 }

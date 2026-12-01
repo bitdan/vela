@@ -344,7 +344,10 @@ func (a *Workspace) projectMenu(m *ui.Menu, t commandTarget, folder bool) {
 	a.menuGroup(m, t, renameFile, deleteFile)
 	m.Separator()
 	if !folder {
-		a.menuGroup(m, t, openCode, openRightSplit)
+		openTarget := t
+		openTarget.focusEditor = true
+		a.menu(m, openCode, openTarget)
+		a.menu(m, openRightSplit, t)
 	}
 	m.Submenu("Open In", func(sub *ui.Menu) { a.menuNamed(sub, openInExplorer, t, "File Explorer", "") })
 	a.historyMenu(m, t)

@@ -74,9 +74,11 @@ type commandTarget struct {
 	branchPair        branchPair
 	file              domain.File
 	editorState       *editor.State
+	focusEditor       bool
 }
 
 var commands = map[commandID]string{
+	previewProjectFile: "Preview Project File", keepProjectPreview: "Keep Tab Open",
 	newShelfGroup: "New Shelf Group…", renameShelfGroup: "Rename Shelf Group…", deleteShelfGroup: "Delete Shelf Group…", moveShelfGroup: "Move Shelf to Group", filterShelfGroup: "Filter Shelf Group", applyShelfGroup: "Apply Shelf Group", cancelShelfGroup: "Cancel Shelf Group",
 	toggleInlineBlame: "Inline Blame", inlineCommitDetails: "Line Commit Details", closeInlineDetails: "Close Line Commit Details",
 	closeLineHistory: "Close Line History", moreLineHistory: "Load More Line History", selectLineHistory: "Inspect Line History Commit", nextLineHistoryHunk: "Next Range Hunk", previousLineHistoryHunk: "Previous Range Hunk",

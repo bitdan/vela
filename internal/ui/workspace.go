@@ -27,6 +27,8 @@ type tab struct {
 	diffHunks                        diffHunkCount
 	file                             domain.File
 	pinned                           bool
+	projectPreview                   bool
+	projectPreviewVersion            uint64
 	document                         *editorDocument
 	comparison                       *branchComparisonDialog
 }
@@ -56,7 +58,8 @@ type repoView struct {
 	projectIndex, shelfIndex                          int
 	projectReady, projectShowPaths                    bool
 	projectLocate                                     string
-	projectFocus                                      bool
+	projectFocus, projectPointerDown                  bool
+	projectPointerOpen                                string
 	emptyEditorFocus                                  bool
 	projectScratch                                    int
 	shelfExpanded                                     map[int]bool

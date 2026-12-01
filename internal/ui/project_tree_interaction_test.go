@@ -120,23 +120,38 @@ func TestProjectTreeFileActivation(t *testing.T) {
 	tt.Key(0, native.KeyRight)
 	clickProjectTreeLabel(t, tt, projectTreeFile)
 	checkProjectTreeSelection(t, app, tt, projectTreeFile, true)
-	if app.activeDocument() != nil {
-		t.Fatal("single file click opened an editor tab")
-	}
-	checkEditor := func() {
+	checkEditor := func(preview bool) {
 		t.Helper()
 		doc := app.activeDocument()
 		if doc == nil || doc.source != "project" || doc.path != projectTreeFile || doc.code == nil ||
-			doc.code.Buffer.String() != "Project tree fixture\n" {
-			t.Fatalf("file activation did not open the Project editor: %+v", doc)
+			doc.code.Buffer.String() != "Project tree fixture\n" || doc.isProjectPreview() != preview {
+			t.Fatalf("file activation did not open the expected Project editor (preview %t): %+v", preview, doc)
 		}
 	}
+	checkEditor(true)
 	tt.Key(0, native.KeyEnter)
-	checkEditor()
+	checkEditor(false)
+	if !tt.Focused("Source editor") {
+		t.Fatal("Enter did not focus the source editor")
+	}
 	clickProjectTreeLabel(t, tt, "Close sample.txt")
+	tt.Advance(time.Second)
 	clickProjectTreeLabel(t, tt, projectTreeFile)
+	checkEditor(true)
 	clickProjectTreeLabel(t, tt, projectTreeFile)
-	checkEditor()
+	checkEditor(false)
+	if !tt.Focused("Source editor") {
+		t.Fatalf("double click did not focus the source editor (Project tree focused: %t)", tt.Focused("Project tree"))
+	}
+	clickProjectTreeLabel(t, tt, "Close sample.txt")
+	tt.Advance(time.Second)
+	clickProjectTreeLabel(t, tt, projectTreeFile)
+	checkEditor(true)
+	tt.Key(0, native.KeyF4)
+	checkEditor(false)
+	if !tt.Focused("Source editor") {
+		t.Fatal("F4 did not focus the source editor")
+	}
 }
 
 func TestProjectTreeFolderContextMenu(t *testing.T) {

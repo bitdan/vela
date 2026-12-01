@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -16,6 +17,77 @@ import (
 	"vela/internal/application"
 	"vela/internal/domain"
 )
+
+func TestProjectPreviewRestoreKeepsOneReplaceableTab(t *testing.T) {
+	root := t.TempDir()
+	repo := sessionRepository(root)
+	repo.Project = []domain.File{{Path: "first.txt"}, {Path: "second.txt"}, {Path: "third.txt"}}
+	var saved application.RepositorySnapshot
+	if err := json.Unmarshal([]byte(`{"ActiveTab":"code:project:second.txt","Tabs":[
+		{"Source":"project","Path":"first.txt","Code":true,"ProjectPreview":true},
+		{"Source":"project","Path":"second.txt","Code":true,"ProjectPreview":true}]}`), &saved); err != nil {
+		t.Fatal(err)
+	}
+	saved.Root = root
+	a := New(application.NewWorkspace(), application.DefaultLayout())
+	a.RestoreSession(application.WorkspaceSnapshot{ActiveRoot: root, Repositories: []application.RepositorySnapshot{saved}})
+	a.ReadRepository = func(_ context.Context, _ string, done func(domain.Repository, error)) { done(repo, nil) }
+	a.ReadRepositoryFile = func(_ context.Context, _, _ string, file domain.File, done func(domain.File, error)) { done(file, nil) }
+	a.StartSessionRestore()
+	r := a.repo()
+	if len(r.tabs) != 1 || r.tabs[0].path != "second.txt" || !r.tabs[0].isProjectPreview() {
+		t.Fatalf("expected one restored preview for second.txt, got %+v", r.tabs)
+	}
+	buffer := r.tabs[0].code.Buffer
+	buffer.Set("edited")
+	if !buffer.Undo() || buffer.Modified() {
+		t.Fatal("undo did not recover the saved text")
+	}
+	a.openProjectPreviewCode(repo.Project[2])
+	if len(r.tabs) != 2 || r.tabs[0].code.Buffer != buffer || r.tabs[0].isProjectPreview() || !r.tabs[1].isProjectPreview() {
+		t.Fatalf("undo made the edited tab replaceable again: %+v", r.tabs)
+	}
+}
+
+func TestProjectPreviewNavigationReplacesPendingPreview(t *testing.T) {
+	root := t.TempDir()
+	repo := sessionRepository(root)
+	old, fixed, opened := domain.File{Path: "old.txt"}, domain.File{Path: "fixed.txt"}, domain.File{Path: "opened.txt"}
+	repo.Project = []domain.File{old, fixed, opened}
+	saved := application.RepositorySnapshot{Root: root, ActiveTab: "code:project:old.txt", Tabs: []application.TabSnapshot{
+		{Source: "project", Path: old.Path, Code: true, ProjectPreview: true},
+		{Source: "project", Path: fixed.Path, Code: true},
+	}}
+	a := New(application.NewWorkspace(), application.DefaultLayout())
+	a.RestoreSession(application.WorkspaceSnapshot{ActiveRoot: root, Repositories: []application.RepositorySnapshot{saved}})
+	a.ReadRepository = func(_ context.Context, _ string, done func(domain.Repository, error)) { done(repo, nil) }
+	var completeSaved func(domain.File, error)
+	a.ReadRepositoryFile = func(_ context.Context, _, _ string, file domain.File, done func(domain.File, error)) {
+		if file.Path == old.Path {
+			completeSaved = done
+			return
+		}
+		done(file, nil)
+	}
+	a.StartSessionRestore()
+	if completeSaved == nil {
+		t.Fatal("startup did not request the old preview")
+	}
+	a.run(previewProjectFile, commandTarget{source: "project", file: opened})
+	completeSaved(old, nil)
+	entry := a.activeDocument()
+	if entry == nil || entry.path != opened.Path || !entry.isProjectPreview() {
+		t.Fatalf("startup preview overrode user navigation: %+v", entry)
+	}
+	r := a.repo()
+	if len(r.pendingTabs) != 1 || r.pendingTabs[0].Path != fixed.Path {
+		t.Fatalf("pending fixed tab was not preserved: %+v", r.pendingTabs)
+	}
+	snapshot := a.SessionSnapshot().Repositories[0]
+	if snapshot.ActiveTab != entry.id || len(snapshot.Tabs) != 2 || !snapshot.Tabs[0].ProjectPreview || snapshot.Tabs[1].ProjectPreview {
+		t.Fatalf("session kept a stale preview identity: %+v", snapshot)
+	}
+}
 
 func sessionRepository(root string) domain.Repository {
 	return domain.Repository{Root: root, Name: "same-name", CurrentBranch: "main", Head: "abc",

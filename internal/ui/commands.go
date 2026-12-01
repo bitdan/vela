@@ -228,6 +228,8 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	switch id {
 	case unshelve, restoreShelf, renameShelf, deleteShelf:
 		return a.shelfDisabled(id, target)
+	case previewProjectFile:
+		return a.projectPreviewDisabled(target)
 	case previewDiff, openDiff, openCode, compareLocal, compareBefore, openRevision, copyPath, openRightSplit, previewFileCommit, locateChange:
 		if target.file.Path == "" {
 			return "Select a file"
@@ -254,7 +256,7 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 			return "No staged changes"
 		}
 	case closeTab, closeOthers, closeAllTabs, closeUnmodified, closeLeft, closeRight, closeReadOnly,
-		pinTab, reopenTab, splitRight, splitDown, moveRight, moveDown:
+		pinTab, keepProjectPreview, reopenTab, splitRight, splitDown, moveRight, moveDown:
 		return a.tabDisabled(id, target)
 	}
 	return ""
@@ -410,6 +412,13 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 	case previousConflict, nextConflict, applyCurrentBlock, applyIncomingBlock, saveMergeResult, closeMergeEditor:
 		a.runMergeEditor(id)
 		return
+	case previewProjectFile:
+		a.openProjectTreePreview(target)
+		return
+	case openCode:
+		if target.focusEditor && a.activateProjectTreeFile(target, true) {
+			return
+		}
 	}
 	if a.Model.Active().Repository.Root != "" && a.runRepositoryCommand(id, target) {
 		return
@@ -710,7 +719,10 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		}
 		r := a.repo()
 		entry := &r.tabs[r.tabIndex(target.tabID)]
+		entry.projectPreview = false
 		entry.pinned = !entry.pinned
+	case keepProjectPreview:
+		a.keepProjectPreview(target)
 	case reopenTab:
 		a.reopenClosedTab()
 	case splitRight, splitDown, moveRight, moveDown:
@@ -733,6 +745,9 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 			}
 		}
 		a.openCode(target.source, target.file)
+		if target.focusEditor {
+			a.focusProjectTreeFileEditor()
+		}
 	case stageChanges, unstageChanges:
 		a.moveChanges(id == stageChanges, target.file.Path, target.source != "editor")
 	case commitMock:
