@@ -4,7 +4,7 @@ Go + MyGo Native UI 构建的 Git 桌面客户端，使用系统 Git CLI，采�
 
 ## 运行
 
-Windows 使用 PowerShell 7，安装 Go 1.27.3 或更新版本，并确保 Git 在 PATH 中。MyGo 锁定 v0.8.3，依赖以 [go.mod](go.mod) 为准。
+Windows 使用 PowerShell 7，安装 Go 1.27.3 或更新版本，并确保 Git 在 PATH 中。MyGo 锁定 v0.10.0，依赖以 [go.mod](go.mod) 为准。
 
 ```powershell
 go run ./cmd/vela
