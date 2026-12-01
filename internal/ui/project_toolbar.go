@@ -5,10 +5,11 @@ import (
 )
 
 const (
-	projectNewIcon    commandID = "project.new-menu"
-	projectLocateIcon commandID = "project.locate-file"
-	projectViewIcon   commandID = "project.view"
-	newScratch        commandID = "mock.project-scratch"
+	projectNewIcon      commandID = "project.new-menu"
+	projectRefactorIcon commandID = "project.refactor-menu"
+	projectLocateIcon   commandID = "project.locate-file"
+	projectViewIcon     commandID = "project.view"
+	newScratch          commandID = "mock.project-scratch"
 )
 
 func (a *Workspace) activeDocument() *tab {
@@ -32,6 +33,9 @@ func (a *Workspace) projectToolbar(c *ui.Context, p tokens, folders map[string][
 		ui.Box(c).Grow(1)
 		commitIcon(c, projectNewIcon, "New Project Item").Tooltip("New").Menu(func(m *ui.Menu) {
 			a.menuGroup(m, commandTarget{}, newProjectFile, newScratch, newProjectDirectory)
+		})
+		commitIcon(c, projectRefactorIcon, "Refactor Project Item").Tooltip("Refactor").Menu(func(m *ui.Menu) {
+			a.projectTransferMenu(m, commandTarget{})
 		})
 		ui.Box(c).Width(1).Height(16).Background(p.theme.Border)
 		commitIcon(c, projectLocateIcon, "Select Opened File").Tooltip("Select Opened File").Disabled(!canLocate).

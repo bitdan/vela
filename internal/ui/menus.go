@@ -233,6 +233,10 @@ func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, la
 			item.Shortcut(ui.Cmd|ui.Shift, ui.KeyC)
 		case pasteProjectFile:
 			item.Shortcut(ui.Cmd, ui.KeyV)
+		case commandProjectCopyTo:
+			item.Shortcut(0, ui.KeyF5)
+		case commandProjectMoveTo:
+			item.Shortcut(0, ui.KeyF6)
 		case findInProject:
 			item.Shortcut(ui.Cmd|ui.Shift, ui.KeyF)
 		case replaceInProject:
@@ -348,6 +352,7 @@ func (a *Workspace) projectMenu(m *ui.Menu, t commandTarget, folder bool) {
 	m.Separator()
 	a.menuGroup(m, t, findInProject, replaceInProject)
 	m.Separator()
+	m.Submenu("Refactor", func(sub *ui.Menu) { a.projectTransferMenu(sub, t) })
 	a.menuGroup(m, t, renameFile, deleteFile)
 	m.Separator()
 	if !folder {

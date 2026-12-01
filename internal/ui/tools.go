@@ -349,6 +349,8 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	}
 	if r.projectIndex >= 0 && r.projectIndex < r.project.Rows() {
 		target := commandTarget{source: "project", file: domain.File{Path: r.project.Item(r.projectIndex)}}
+		list.OnShortcut(0, ui.KeyF5, func() { a.run(commandProjectCopyTo, target) }).
+			OnShortcut(0, ui.KeyF6, func() { a.run(commandProjectMoveTo, target) })
 		if _, file := byPath[target.file.Path]; !file && list.Submitted() {
 			a.run(toggleProjectFolder, target)
 		}

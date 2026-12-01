@@ -26,6 +26,7 @@ type projectFileDialog struct {
 	id                         commandID
 	op                         domain.ProjectFileOperation
 	request                    *readRequest
+	transfer                   *projectTransfer
 }
 
 type projectFileNavigation struct {
@@ -45,7 +46,8 @@ func (a *Workspace) currentProjectFileNavigation() projectFileNavigation {
 
 func isProjectFileCommand(id commandID) bool {
 	switch id {
-	case newProjectFile, newProjectDirectory, renameFile, deleteFile, cutProjectFile, copyProjectFile, pasteProjectFile, addIgnore, openInExplorer, applyProjectFile, closeProjectFile:
+	case newProjectFile, newProjectDirectory, renameFile, deleteFile, cutProjectFile, copyProjectFile, pasteProjectFile,
+		commandProjectCopyTo, commandProjectMoveTo, addIgnore, openInExplorer, applyProjectFile, closeProjectFile:
 		return true
 	}
 	return false
@@ -120,10 +122,18 @@ func (a *Workspace) projectFileDisabled(id commandID, t commandTarget) string {
 		if s.op.Action == domain.TrashProjectPath && !s.confirmed {
 			return "Confirm moving the item to the recycle bin"
 		}
-		if s.op.Action != domain.TrashProjectPath && s.op.Action != domain.IgnoreProjectPath && s.destination == "" {
+		destination := s.destination
+		if s.transfer != nil {
+			var reason string
+			destination, reason = s.transfer.destination(s.op.Source)
+			if reason != "" {
+				return reason
+			}
+		}
+		if s.op.Action != domain.TrashProjectPath && s.op.Action != domain.IgnoreProjectPath && destination == "" {
 			return "Enter a destination path"
 		}
-		if s.destination != "" && a.projectFileDirty(repo.Root, s.destination) {
+		if destination != "" && a.projectFileDirty(repo.Root, destination) {
 			return "Save or discard unsaved destination files first"
 		}
 		name := s.op.Source.Path
@@ -167,9 +177,17 @@ func (a *Workspace) closeProjectFileDialog() {
 	}
 }
 
+func (a *Workspace) cancelProjectFileDialog() {
+	if s := a.projectFile; s != nil && s.transfer != nil && s.root == a.Model.Active().Repository.Root &&
+		!a.Layout.HideCommit && a.repo().toolPage == commandLabel(openProject) {
+		a.repo().projectFocus = true
+	}
+	a.closeProjectFileDialog()
+}
+
 func (a *Workspace) runProjectFile(id commandID, t commandTarget) {
 	if id == closeProjectFile {
-		a.closeProjectFileDialog()
+		a.cancelProjectFileDialog()
 		return
 	}
 	if id == applyProjectFile {
@@ -208,6 +226,12 @@ func (a *Workspace) runProjectFile(id commandID, t commandTarget) {
 	case renameFile:
 		s.op.Action = domain.MoveProjectPath
 		s.destination = t.file.Path
+	case commandProjectCopyTo, commandProjectMoveTo:
+		s.op.Action = domain.CopyProjectPath
+		if id == commandProjectMoveTo {
+			s.op.Action = domain.MoveProjectPath
+		}
+		s.transfer = newProjectTransfer(a.repo().projectTree, path.Dir(t.file.Path))
 	case deleteFile:
 		s.op.Action = domain.TrashProjectPath
 	case addIgnore:
@@ -243,6 +267,9 @@ func (a *Workspace) applyProjectFile() {
 	s := a.projectFile
 	op := s.op
 	op.Destination = s.destination
+	if s.transfer != nil {
+		op.Destination, _ = s.transfer.destination(op.Source)
+	}
 	repo := a.Model.Active().Repository
 	navigation := a.currentProjectFileNavigation()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -394,6 +421,10 @@ func (a *Workspace) updateProjectFileTabs(r *repoView, root string, op domain.Pr
 
 func (a *Workspace) projectFileView(c *ui.Context, p tokens) {
 	s := a.projectFile
+	if s.transfer != nil {
+		a.projectTransferView(c, p, s)
+		return
+	}
 	width, _ := c.Size()
 	title := commandLabel(s.id)
 	ui.DialogBase(c, &s.open, func(_ ui.Element, panel ui.Element) {

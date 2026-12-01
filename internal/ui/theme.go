@@ -29,6 +29,7 @@ const (
 	logDateDialogWidth, logDateInputWidth                    = 448, 128
 	filterDialogButtonWidth                                  = 72
 	fileRefPickerWidth, fileRefPickerHeight                  = 350, 400
+	projectTransferDialogWidth, projectTransferTreeHeight    = 560, 220
 	branchPopupWidth, branchPopupHeight                      = 375, 312
 	refPopupHeaderInset, refPopupHeaderTop                   = 10, 8
 	logAuthorWidth, logDateWidth, logHashWidth, logRefWidth  = 84, 112, 64, 110
