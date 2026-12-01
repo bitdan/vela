@@ -60,10 +60,14 @@ func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 		}
 		matches := addMatchingBranchRefs(&tree, repositoryBranchRefs(s.Repository), words, true, true)
 		outline.prepare(c, p, tree)
+		selection := r.selectedBranches()
 		outline.List.Selected = &r.branchIndex
 		if searching {
 			outline.List.Selected = &r.branchResultIndex
 		}
+		outline.List.Selection = &selection.chosen
+		// IDEA leaves a multi-selection intact when right-clicking anywhere in the tree.
+		outline.List.MenuKeepsSelection = selection.chosen.Len() > 1
 		outline.List.Label = func(i int) string {
 			item := outline.Item(i)
 			if item == headBranchNode {
@@ -74,24 +78,28 @@ func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 			}
 			return displayBranch(item)
 		}
-		contextMenu := func(m *ui.Menu, name string) {
-			if name != headBranchNode {
-				a.branchMenu(m, name)
-			} else if attached {
-				a.branchMenu(m, s.Repository.CurrentBranch)
-			} else if s.Repository.Head != "" {
-				a.menu(m, copyHash, commandTarget{source: s.Repository.Head})
-			}
-		}
-		currentItem := func() string {
-			i := *outline.List.Selected
-			if i >= 0 && i < outline.Rows() {
-				item := outline.Item(i)
-				if _, isGroup := tree.folders[item]; !isGroup {
-					return item
+		contextMenu := func(m *ui.Menu) {
+			for _, name := range selection.order {
+				if _, isGroup := tree.folders[name]; isGroup {
+					return
 				}
 			}
-			return ""
+			switch len(selection.order) {
+			case 1:
+				name := selection.order[0]
+				if name != headBranchNode {
+					a.branchMenu(m, name)
+				} else if attached {
+					a.branchMenu(m, s.Repository.CurrentBranch)
+				} else if s.Repository.Head != "" {
+					a.menu(m, copyHash, commandTarget{source: s.Repository.Head})
+				}
+			case 2:
+				pair := branchPairForSelection(s.Repository, selection.order)
+				if pair.firstRef != "" && pair.secondRef != "" {
+					a.menuGroup(m, commandTarget{branchPair: pair}, compareBranches, showBranchFilesDiff)
+				}
+			}
 		}
 		list := ui.Outline(c.Key(searching), &outline.OutlineState, tree.roots, func(item string) []string { return tree.children[item] }, func(name string) {
 			if group, ok := tree.folders[name]; ok {
@@ -111,21 +119,17 @@ func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 				icon, color = favoriteIcon, p.favorite
 			}
 			ui.Row(c).Grow(1).Height(rowHeight).Gap(logToolbarRadius).AlignItems(ui.Center).
-				ContextMenu(func(m *ui.Menu) { contextMenu(m, name) }).Children(func() {
-				ui.Icon(c, icon).Size(logToolbarIconSize, logToolbarIconSize).TextColor(color)
-				if name == headBranchNode {
-					branchMatchLabel(c, p, head, head, s.Repository.CurrentBranch, headMatch, 0)
-				} else {
-					display := displayBranch(name)
-					base := path.Base(display)
-					branchMatchLabel(c, p, base, display, display, matches[name].positions, len([]rune(display))-len([]rune(base)))
-				}
-			})
-		}).Grow(1).FillWidth().Label("Branches list").ContextMenu(func(m *ui.Menu) {
-			if name := currentItem(); name != "" {
-				contextMenu(m, name)
-			}
-		}).HandleInput(func(event ui.InputEvent) bool {
+				Children(func() {
+					ui.Icon(c, icon).Size(logToolbarIconSize, logToolbarIconSize).TextColor(color)
+					if name == headBranchNode {
+						branchMatchLabel(c, p, head, head, s.Repository.CurrentBranch, headMatch, 0)
+					} else {
+						display := displayBranch(name)
+						base := path.Base(display)
+						branchMatchLabel(c, p, base, display, display, matches[name].positions, len([]rune(display))-len([]rune(base)))
+					}
+				})
+		}).Grow(1).FillWidth().Label("Branches list").ContextMenu(contextMenu).HandleInput(func(event ui.InputEvent) bool {
 			if event.Kind != ui.InputText || strings.TrimSpace(event.Text) == "" {
 				return false
 			}
@@ -133,11 +137,18 @@ func (a *Workspace) branchRows(c *ui.Context, p tokens) {
 			r.branchSearchFocus = true
 			return true
 		})
-		if name := currentItem(); list.Changed() && name != "" {
+		changed := list.Changed()
+		if changed && c.Modifiers()&(ui.Shift|ui.Cmd) == ui.Shift {
+			// A Shift interval is ordered by its rows, even when extended up.
+			selection.order = selection.order[:0]
+		}
+		selection.update(outline, tree)
+		if changed && len(selection.order) == 1 {
+			name := selection.order[0]
 			if name == headBranchNode {
 				name = s.Repository.CurrentBranch
 			}
-			if name != "" {
+			if _, isGroup := tree.folders[name]; name != "" && !isGroup {
 				a.run(selectBranch, commandTarget{source: name})
 			}
 		}

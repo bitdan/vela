@@ -38,6 +38,7 @@ func (a *Workspace) loadComparisonSelectionDetails(s *branchComparisonDialog, si
 		side.revision = side.commits[side.selected].Hash
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx = application.WithComparisonReadOwner(ctx, s.tabID, side == s.sides[1])
 	request := &readRequest{cancel: cancel}
 	side.details = request
 	a.ReadRepositoryComparisonChanges(ctx, s.root, side.comparison, ids, func(groups []domain.ComparisonChangeGroup, err error) {

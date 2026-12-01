@@ -8,13 +8,9 @@ import (
 )
 
 const (
-	logDateToday    = "Today"
-	logDateDay      = "Last 24 hours"
-	logDateWeek     = "Last 7 days"
-	logDateTwoWeeks = "Last 14 days"
-	logDateMonth    = "Last 30 days"
-	logDateAll      = "All"
-	logDateCustom   = "Custom"
+	logDateDay    = "Last 24 hours"
+	logDateWeek   = "Last 7 days"
+	logDateCustom = "Custom"
 )
 
 type logDateRange struct {
@@ -24,8 +20,8 @@ type logDateRange struct {
 }
 
 type logDatePicker struct {
-	open, editingEnd bool
-	draft            logDateRange
+	open, after, before bool
+	draft               logDateRange
 }
 
 func startOfDay(t time.Time) time.Time {
@@ -40,10 +36,6 @@ func logDatePreset(name string, latest time.Time) logDateRange {
 		r.start = latest.Add(-24 * time.Hour).Truncate(time.Minute)
 	case logDateWeek:
 		r.start = latest.Add(-7 * 24 * time.Hour).Truncate(time.Minute)
-	case logDateTwoWeeks:
-		r.start = r.start.AddDate(0, 0, -13)
-	case logDateMonth:
-		r.start = r.start.AddDate(0, 0, -29)
 	}
 	return r
 }
@@ -56,7 +48,34 @@ func (r logDateRange) endTime(latest time.Time) time.Time {
 }
 
 func (r logDateRange) includes(value, latest time.Time) bool {
-	return r.preset == "" || (!value.IsZero() && !value.Before(r.start) && value.Before(r.endTime(latest).Add(time.Minute)))
+	if r.preset == "" {
+		return true
+	}
+	after, before := r.bounds(latest)
+	return !value.IsZero() && (after.IsZero() || !value.Before(after)) && (before.IsZero() || value.Before(before))
+}
+
+func (r logDateRange) bounds(latest time.Time) (after, before time.Time) {
+	before = r.endTime(latest)
+	if !before.IsZero() {
+		before = before.Add(time.Minute)
+	}
+	return r.start, before
+}
+
+func (r logDateRange) label(latest time.Time) string {
+	if r.preset == "" {
+		return ""
+	}
+	const layout = "Jan 2, 2006"
+	end := r.endTime(latest)
+	if end.IsZero() {
+		return "Since " + r.start.Format(layout)
+	}
+	if r.start.IsZero() {
+		return "Until " + end.Format(layout)
+	}
+	return r.start.Format(layout) + " – " + end.Format(layout)
 }
 
 func logTimestamp(commit domain.Commit, useCommitTime bool) time.Time {
@@ -87,111 +106,95 @@ func logDateTooltip(latest time.Time) string {
 	return "Date"
 }
 
-func (a *Workspace) logDateMenu(m *ui.Menu, button ui.Element, latest time.Time) {
-	if m.Item("Select…").Disabled(latest.IsZero()).Chosen() {
-		button.SetChanged().OnChange(func() { a.openLogDate(latest) })
+func (a *Workspace) logDateActions(latest time.Time) []logFilterAction {
+	if latest.IsZero() {
+		return nil
 	}
+	actions := []logFilterAction{{label: "Select…", apply: func() { a.openLogDate(latest) }}}
 	for _, preset := range []string{logDateDay, logDateWeek} {
-		if m.Item(preset).Disabled(latest.IsZero()).Chosen() {
-			button.SetChanged().OnChange(func() {
-				a.repo().logDate = logDatePreset(preset, latest)
-				a.applyMainLogFilterSelection()
-			})
-		}
+		actions = append(actions, logFilterAction{label: preset, apply: func() {
+			a.repo().logDate = logDatePreset(preset, latest)
+			a.applyMainLogFilterSelection()
+		}})
 	}
+	return actions
 }
 
 func (a *Workspace) openLogDate(latest time.Time) {
 	a.closeLogFilterPopups()
 	r := a.repo()
-	s := &r.datePicker
-	s.open = true
-	s.draft = r.logDate
-	if s.draft.preset == "" {
-		s.draft = logDatePreset(logDateAll, latest)
+	s := logDatePicker{open: true, draft: r.logDate, after: !r.logDate.start.IsZero(), before: !r.logDate.endTime(latest).IsZero()}
+	if !s.after {
+		s.draft.start = startOfDay(latest)
 	}
-	s.editingEnd = false
+	if !s.before {
+		s.draft.end = latest.Truncate(time.Minute)
+	}
+	r.datePicker = s
 }
 
 func (a *Workspace) logDateDialog(c *ui.Context, p tokens, latest time.Time) {
 	r := a.repo()
 	s := &r.datePicker
+	invalid := s.after && s.before && s.draft.start.After(s.draft.endTime(latest))
+	canApply := (s.after || s.before) && !invalid && !latest.IsZero()
+	apply := func() {
+		if !s.open || !canApply {
+			return
+		}
+		if r.logDate != s.draft || !s.after || !s.before {
+			s.draft.preset = logDateCustom
+		}
+		if !s.after {
+			s.draft.start = time.Time{}
+		}
+		if !s.before {
+			s.draft.end, s.draft.followLatest = time.Time{}, false
+		}
+		r.logDate = s.draft
+		s.open = false
+		a.applyMainLogFilterSelection()
+	}
 	ui.DialogBase(c, &s.open, func(_, panel ui.Element) {
-		panel.Width(595).Column().Background(p.panel).Border(logSearchContentInset, p.theme.Border).
+		panel.Width(logDateDialogWidth).Column().Background(p.panel).Border(popupBorder, p.theme.Border).
 			Radius(logToolbarRadius).Label("Select Period").Children(func() {
 			heading(c, p, "Select Period", "")
 			ui.Column(c).FillWidth().Padding(inset).Gap(gap).Children(func() {
-				ui.Row(c).FillWidth().Gap(gap).Children(func() {
-					for _, name := range []string{logDateToday, logDateDay, logDateWeek, logDateTwoWeeks, logDateMonth, logDateAll} {
-						chip := ui.Button(c.Key(name), name).Role(ui.RoleToggleButton).Checked(s.draft.preset == name)
-						if s.draft.preset == name {
-							chip.Background(p.settingsSelection)
-						}
-						chip.OnClick(func() { s.draft = logDatePreset(name, latest); s.editingEnd = false })
-					}
-				})
-				divider(c, p)
-				ui.Row(c).FillWidth().Gap(inset).Children(func() {
+				ui.Row(c).FillWidth().Gap(inset).AlignItems(ui.Start).Children(func() {
 					ui.Column(c).Grow(1).Gap(gap).Children(func() {
-						dateRangeEndpoint(c.Key("start"), p, s, false, latest)
-						dateRangeEndpoint(c.Key("end"), p, s, true, latest)
-						ui.Checkbox(c, &s.draft.followLatest, "End follows latest commit").OnChange(func() {
-							s.draft.preset = logDateCustom
-							if s.draft.followLatest {
-								s.editingEnd = false
-							}
-						})
-						invalid := s.draft.preset != logDateAll && s.draft.start.After(s.draft.endTime(latest))
-						if invalid {
-							ui.Text(c, "End must be on or after start.").FontSize(p.textSize(smallText)).TextColor(p.theme.Danger)
-						}
-						ui.Row(c).FillWidth().Gap(gap).Justify(ui.End).Children(func() {
-							ui.Button(c, "Cancel").Label("Cancel date filter").OnClick(func() { s.open = false })
-							ui.PrimaryButton(c, "Apply").Label("Apply date filter").Disabled(invalid).OnClick(func() {
-								r.logDate = s.draft
-								if r.logDate.preset == logDateAll {
-									r.logDate = logDateRange{}
-								}
-								s.open = false
-								a.applyMainLogFilterSelection()
-							})
-						})
+						dateRangeEndpoint(c, "After", &s.after, &s.draft.start, false, true)
 					})
-					date := &s.draft.start
-					if s.editingEnd {
-						date = &s.draft.end
-					}
-					ui.Calendar(c.Key(s.editingEnd), date).Width(294).Browse().Label("Commit date calendar").
-						OnChange(func() { s.draft.preset = logDateCustom })
+					ui.Column(c).Grow(1).Gap(gap).Children(func() {
+						end := &s.draft.end
+						if s.draft.followLatest {
+							effective := s.draft.endTime(latest)
+							end = &effective
+						}
+						dateRangeEndpoint(c, "Before", &s.before, end, s.draft.followLatest, false)
+						ui.Checkbox(c, &s.draft.followLatest, "End follows latest commit").Disabled(!s.before)
+					})
 				})
+				if invalid {
+					ui.Text(c, "End must be on or after start.").FontSize(p.textSize(smallText)).TextColor(p.theme.Danger)
+				}
+				ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+					ui.PrimaryButton(c, "OK").Size(filterDialogButtonWidth, controlHeight).Label("Apply date filter").Disabled(!canApply).OnClick(apply)
+				})
+				c.OnWindowShortcut(0, ui.KeyEnter, apply)
 			})
 		})
 	})
 }
 
-func dateRangeEndpoint(c *ui.Context, p tokens, s *logDatePicker, end bool, latest time.Time) {
-	label, date, disabled := "Start", &s.draft.start, false
-	if end {
-		label, date, disabled = "End", &s.draft.end, s.draft.followLatest
-	}
-	shown := date
-	if disabled {
-		effective := s.draft.endTime(latest)
-		shown = &effective
-	}
-	border := p.theme.Border
-	if s.editingEnd == end {
-		border = p.theme.Focus
-	}
-	ui.Column(c).FillWidth().Padding(gap).Gap(3).Border(1, border).Radius(5).Children(func() {
-		ui.Text(c, label+" time").FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted)
-		ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Center).Children(func() {
-			ui.Button(c, shown.Format("2006/01/02")).Label(label + " date").Grow(1).Disabled(disabled).
-				OnClick(func() { s.editingEnd = end })
-			ui.TimeInput(c, shown).Label(label + " time").Disabled(disabled).OnChange(func() {
-				s.draft.preset = logDateCustom
-				s.editingEnd = end
-			})
-		})
+func dateRangeEndpoint(c *ui.Context, label string, enabled *bool, date *time.Time, fixed, focus bool) {
+	ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Center).Children(func() {
+		check := ui.Checkbox(c, enabled, label).Grow(1)
+		if focus {
+			check.AutoFocus()
+		}
+		ui.DateInput(c, date).Width(logDateInputWidth).Height(controlHeight).Label(label + " date").Disabled(!*enabled || fixed)
+	})
+	ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+		ui.TimeInput(c, date).Width(logDateInputWidth).Height(controlHeight).Label(label + " time").Disabled(!*enabled || fixed)
 	})
 }

@@ -69,6 +69,7 @@ type commandTarget struct {
 	source            string
 	refOID            string
 	comparisonSource  string
+	branchPair        branchPair
 	file              domain.File
 	editorState       *editor.State
 }
@@ -85,6 +86,7 @@ var commands = map[commandID]string{
 	keepDraftsClose: "Keep Drafts and Close", discardDraftsClose: "Discard and Close", cancelDraftClose: "Cancel",
 	previewShelfHunks: "Choose Shelf Hunks", toggleShelfHunk: "Toggle Shelf Hunk", wholeShelfFile: "Restore Whole Shelved File",
 	applyComparisonFilters: "Apply Comparison Filters", clearComparisonFilters: "Clear Comparison Filters",
+	compareBranches: "Compare Branches", showBranchFilesDiff: "Show Files Diff",
 	toggleShelfFile: "Toggle Unshelve File", selectShelfAll: "Select All Unshelve Files", clearShelfSelection: "Clear Unshelve File Selection",
 	toggleImportedFile: "Toggle Imported Patch File", toggleImportedHunk: "Toggle Imported Patch Hunk", selectImportedAll: "Select All Imported Hunks", clearImportedSelection: "Clear Imported Hunk Selection", toggleImportedReverse: "Reverse Imported Patch", toggleImportedThreeWay: "Apply with 3-way merge",
 	browseImportedPatch: "Browse…", toggleImportedDiff: "Show Imported Patch Diff", resolveImportedPatchConflicts: "Resolve in Changes",

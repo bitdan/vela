@@ -16,7 +16,8 @@ import (
 )
 
 type Executor struct {
-	write sync.Mutex
+	write                sync.Mutex
+	worktreeFingerprints worktreeFingerprints
 }
 
 func New() *Executor { return &Executor{} }

@@ -276,8 +276,7 @@ func (a *Workspace) mainLogSnapshot(repo domain.Repository) domain.CommitLogSnap
 		if len(repo.History) != 0 {
 			latest = repo.History[0].Timestamp
 		}
-		snapshot.After = r.logDate.start
-		snapshot.Before = r.logDate.endTime(latest).Add(time.Minute)
+		snapshot.After, snapshot.Before = r.logDate.bounds(latest)
 	}
 	refs := r.logBranches
 	if len(refs) == 0 && r.logFirstParent {

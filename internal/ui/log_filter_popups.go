@@ -1,37 +1,81 @@
 package ui
 
 import (
-	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
-	"vela/internal/domain"
 )
 
-type logValueSelectorKind uint8
+type logFilterKind uint8
 
 const (
-	logBranchSelector logValueSelectorKind = iota
-	logUserSelector
+	logBranchFilter logFilterKind = iota
+	logUserFilter
+	logDateFilter
+	logPathsFilter
+	logFilterCount
 )
 
-type logValueSelector struct {
-	kind     logValueSelectorKind
-	query    string
-	selected map[string]bool
-	list     ui.ListState
-	index    int
+func (kind logFilterKind) title() string {
+	return [...]string{"Branch", "User", "Date", "Paths"}[kind]
 }
 
-type logFilterChoice struct {
-	value, label, detail string
-	favorite             bool
+type logFilterAction struct {
+	label, tooltip     string
+	ref                string
+	heading            bool
+	checkable, checked bool
+	children           []logFilterAction
+	apply              func()
+}
+
+var logFilterCheckIcon = changeIcon("M3 8l3 3 7-7")
+
+type logFilterRow struct {
+	logFilterAction
+	hit speedSearchHit
+}
+
+func (row logFilterRow) height() float32 {
+	if !row.heading {
+		return rowHeight
+	}
+	if row.label == "" {
+		return popupSeparatorHeight
+	}
+	return popupSectionHeight
+}
+
+type logFilterMenuPage struct {
+	query, appliedQuery string
+	selected            int
+	list                ui.ListState
+}
+
+type logFilterMenuState struct {
+	kind       logFilterKind
+	main       logFilterMenuPage
+	childLabel string
+	child      *logFilterMenuPage
 }
 
 func (a *Workspace) closeLogFilterPopups() {
 	r := a.repo()
-	r.logSelector, r.logPathEditor, r.logPathChooser = nil, nil, nil
+	r.logFilterMenu, r.logFilterEditor, r.logPathChooser = nil, nil, nil
 	r.datePicker.open, r.logText.goToOpen, r.logText.compactOpen = false, false, false
+}
+
+func (a *Workspace) openLogFilterMenu(kind logFilterKind) {
+	wasOpen := a.repo().logFilterMenu != nil && a.repo().logFilterMenu.kind == kind
+	a.closeLogFilterPopups()
+	if wasOpen {
+		return
+	}
+	a.repo().logFilterMenu = &logFilterMenuState{kind: kind, main: logFilterMenuPage{selected: -1}}
+	if kind == logUserFilter {
+		a.ensureLogFilterData()
+	}
 }
 
 func (a *Workspace) applyMainLogFilterSelection() {
@@ -44,346 +88,293 @@ func (a *Workspace) applyMainLogFilterSelection() {
 	}
 }
 
-func logBranchValuesLabel(values []string) string {
-	labels := make([]string, 0, len(values))
-	for _, value := range values {
-		labels = append(labels, displayBranch(value))
-	}
-	return strings.Join(labels, "|")
-}
-
-func logUserLabel(user domain.CommitLogUser) string {
-	if user.Email == "" {
-		return user.Name
-	}
-	return user.Name + " <" + user.Email + ">"
-}
-
-func logUsersLabel(users []domain.CommitLogUser) string {
-	labels := make([]string, 0, len(users))
-	for _, user := range users {
-		labels = append(labels, logUserLabel(user))
-	}
-	return strings.Join(labels, "|")
-}
-
-func logUserKey(user domain.CommitLogUser) string {
-	return user.Name + "\x00" + user.Email
-}
-
-func (a *Workspace) repositoryLogRefs() []string {
-	r, repo := a.repo(), a.Model.Active().Repository
-	values := slices.Clone(repo.Branches)
-	for _, refs := range repo.LogSnapshot.Refs {
-		values = append(values, refs...)
-	}
-	values = append(values, r.logRefs...)
-	if repo.CurrentBranch != "" {
-		values = append(values, repo.CurrentBranch)
-	}
-	slices.SortFunc(values, func(left, right string) int {
-		return strings.Compare(strings.ToLower(displayBranch(left)), strings.ToLower(displayBranch(right)))
-	})
-	return slices.Compact(values)
-}
-
-func (a *Workspace) repositoryLogUsers() []domain.CommitLogUser {
-	r := a.repo()
-	users := slices.Clone(r.logFilterData.Users)
-	if r.logFilterData.CurrentUser.Name != "" {
-		users = append(users, r.logFilterData.CurrentUser)
-	}
-	for _, commit := range a.Model.Active().Repository.History {
-		if commit.Author != "" {
-			users = append(users, domain.CommitLogUser{Name: commit.Author, Email: commit.AuthorEmail})
-		}
-	}
-	if a.Model.Active().Repository.Root == "" {
-		users = append(users, domain.CommitLogUser{Name: "Lin", Email: "lin@example.test"})
-	}
-	slices.SortFunc(users, func(left, right domain.CommitLogUser) int {
-		if byName := strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name)); byName != 0 {
-			return byName
-		}
-		return strings.Compare(left.Email, right.Email)
-	})
-	return slices.Compact(users)
-}
-
-func (a *Workspace) currentLogUser() domain.CommitLogUser {
-	if a.Model.Active().Repository.Root == "" {
-		return domain.CommitLogUser{Name: "Lin", Email: "lin@example.test"}
-	}
-	return a.repo().logFilterData.CurrentUser
-}
-
-func rememberLogGroup[T comparable](groups [][]T, values []T) [][]T {
-	if len(values) == 0 {
-		return groups
-	}
-	values = slices.Clone(values)
-	groups = slices.DeleteFunc(groups, func(group []T) bool { return slices.Equal(group, values) })
-	return append([][]T{values}, groups[:min(len(groups), 14)]...)
-}
-
-func (a *Workspace) selectLogBranches(values []string) {
-	r := a.repo()
-	r.logBranches, r.logExcludeRef = slices.Clone(values), ""
-	if len(values) != 0 {
-		r.logRecentBranches = rememberLogGroup(r.logRecentBranches, values)
-	}
-	a.applyMainLogFilterSelection()
-}
-
-func (a *Workspace) selectLogUsers(values []domain.CommitLogUser) {
-	r := a.repo()
-	r.logUsers = slices.Clone(values)
-	if len(values) != 0 {
-		r.logRecentUsers = rememberLogGroup(r.logRecentUsers, values)
-	}
-	a.applyMainLogFilterSelection()
-}
-
-func (a *Workspace) logBranchMenu(m *ui.Menu, button ui.Element) {
-	r, repo := a.repo(), a.Model.Active().Repository
-	deferMenuAction := func(action func()) { button.SetChanged().OnChange(action) }
-	if m.Item("Select…").Chosen() {
-		deferMenuAction(func() { a.openLogValueSelector(logBranchSelector) })
-	}
-	m.Separator()
-	if repo.CurrentBranch != "" {
-		label := repo.CurrentBranch
-		if repo.Root == "" {
-			label = "HEAD"
-		}
-		if m.Item(label).Checked(slices.Equal(r.logBranches, []string{repo.CurrentBranch})).Chosen() {
-			deferMenuAction(func() { a.selectLogBranches([]string{repo.CurrentBranch}) })
-		}
-	}
-	if len(r.logRecentBranches) != 0 {
-		m.Submenu("Recent", func(sub *ui.Menu) {
-			for _, recent := range r.logRecentBranches {
-				values := slices.Clone(recent)
-				if sub.Item(logBranchValuesLabel(values)).Chosen() {
-					deferMenuAction(func() { a.selectLogBranches(values) })
-				}
-			}
-		})
-	}
-	favorites := slices.DeleteFunc(a.repositoryLogRefs(), func(ref string) bool { return !r.logFavorites[ref] })
-	if len(favorites) != 0 {
-		m.Submenu("Favorites", func(sub *ui.Menu) {
-			for _, ref := range favorites {
-				if sub.Item(displayBranch(ref)).Chosen() {
-					deferMenuAction(func() { a.selectLogBranches([]string{ref}) })
-				}
-			}
-		})
-	}
-	m.Separator()
-	refs := a.repositoryLogRefs()
-	for _, group := range []string{"Local", "Remote", "Tags"} {
-		m.Submenu(group, func(sub *ui.Menu) {
-			for _, ref := range refs {
-				if repoBranchGroup(repo, ref) == group {
-					if sub.Item(displayBranch(ref)).Checked(slices.Equal(r.logBranches, []string{ref})).Chosen() {
-						deferMenuAction(func() { a.selectLogBranches([]string{ref}) })
-					}
-				}
-			}
-		})
-	}
-}
-
-func (a *Workspace) logUserMenu(m *ui.Menu, button ui.Element) {
-	r := a.repo()
-	deferMenuAction := func(action func()) { button.SetChanged().OnChange(action) }
-	if m.Item("Select…").Chosen() {
-		deferMenuAction(func() { a.openLogValueSelector(logUserSelector) })
-	}
-	current := a.currentLogUser()
-	if current.Name != "" {
-		if m.Item("me").Tooltip(logUserLabel(current)).Chosen() {
-			deferMenuAction(func() { a.selectLogUsers([]domain.CommitLogUser{current}) })
-		}
-	} else if r.logFilterDataRead != nil {
-		m.Item("Loading Git identity…").Disabled(true)
-	}
-	if len(r.logRecentUsers) != 0 {
-		m.Separator()
-		m.Item("Recent").Disabled(true)
-		for _, recent := range r.logRecentUsers {
-			values := slices.Clone(recent)
-			if m.Item(logUsersLabel(values)).Chosen() {
-				deferMenuAction(func() { a.selectLogUsers(values) })
-			}
-		}
-	}
-}
-
-func (a *Workspace) openLogValueSelector(kind logValueSelectorKind) {
-	a.closeLogFilterPopups()
-	r := a.repo()
-	selected := make(map[string]bool)
-	if kind == logBranchSelector {
-		for _, value := range r.logBranches {
-			selected[value] = true
-		}
-	} else {
-		for _, value := range r.logUsers {
-			selected[logUserKey(value)] = true
-		}
-	}
-	r.logSelector = &logValueSelector{kind: kind, selected: selected, index: -1}
-	a.ensureLogFilterData()
-}
-
-func (a *Workspace) logSelectorChoices() []logFilterChoice {
-	r, selector := a.repo(), a.repo().logSelector
-	if selector.kind == logBranchSelector {
-		choices := make([]logFilterChoice, 0, len(a.repositoryLogRefs()))
-		for _, ref := range a.repositoryLogRefs() {
-			choices = append(choices, logFilterChoice{value: ref, label: displayBranch(ref), detail: repoBranchGroup(a.Model.Active().Repository, ref), favorite: r.logFavorites[ref]})
-		}
-		slices.SortStableFunc(choices, func(left, right logFilterChoice) int {
-			if left.favorite != right.favorite {
-				if left.favorite {
-					return -1
-				}
-				return 1
-			}
-			return strings.Compare(strings.ToLower(left.label), strings.ToLower(right.label))
-		})
-		return choices
-	}
-	users := a.repositoryLogUsers()
-	choices := make([]logFilterChoice, 0, len(users))
-	for _, user := range users {
-		label, detail := user.Name, user.Email
-		if user == a.currentLogUser() {
-			label = "me · " + user.Name
-		}
-		choices = append(choices, logFilterChoice{value: logUserKey(user), label: label, detail: detail})
-	}
-	return choices
-}
-
 func logFilterPopoverPanel(panel ui.Element, p tokens, width float32, label string) ui.Element {
-	return panel.Width(width).Padding(gap).Gap(gap).Background(p.panel).
-		Border(logSearchContentInset, p.theme.Border).Radius(logToolbarRadius).Label(label).Column()
+	return panel.Width(width).Padding(popupInset).Column().Background(p.panel).
+		Border(popupBorder, p.theme.Border).Radius(logToolbarRadius).Label(label)
 }
 
-func logFilterApplyButtons(c *ui.Context, title string, cancel, apply func()) {
-	ui.Row(c).FillWidth().Gap(gap).Justify(ui.End).Children(func() {
-		ui.Button(c, "Cancel").Label("Cancel " + title + " filter").OnClick(cancel)
-		ui.PrimaryButton(c, "Apply").Label("Apply " + title + " filter").OnClick(apply)
-	})
+func (a *Workspace) logFilterDataFeedback(c *ui.Context, p tokens) {
+	r := a.repo()
+	switch {
+	case r.logFilterDataMessage != "":
+		ui.Text(c, r.logFilterDataMessage).FillWidth().Padding(popupInset).TextColor(p.theme.Danger)
+		ui.Button(c, "Retry").Height(logActionSize).Label("Retry Log filter choices").KeepFocus().OnClick(a.ensureLogFilterData)
+	case r.logFilterDataRead != nil:
+		ui.Text(c, "Loading Log filter choices…").Padding(popupInset).TextColor(p.theme.TextMuted)
+	}
 }
 
-func (a *Workspace) logValueSelectorPopover(c *ui.Context, p tokens, anchor ui.Element) {
-	r, selector := a.repo(), a.repo().logSelector
-	if selector == nil {
-		return
-	}
-	title, searchLabel, listLabel := "Branch", "Search branches", "Branch choices"
-	if selector.kind == logUserSelector {
-		title, searchLabel, listLabel = "User", "Search users", "User choices"
-	}
+func (a *Workspace) logFilterMenuPopover(c *ui.Context, p tokens, anchor ui.Element, filter logFilterControl, latest time.Time) {
+	r, state := a.repo(), a.repo().logFilterMenu
 	open := true
-	ui.PopoverBase(c, anchor, &open, func(panel ui.Element) {
-		logFilterPopoverPanel(panel, p, logFilterSelectorWidth, title+" filter selector").Children(func() {
-			var list ui.Element
-			input := ui.TextInput(c, &selector.query).Height(logToolbarHeight).FillWidth().Label(searchLabel).Placeholder(searchLabel).AutoFocus()
-			input.OnShortcut(0, ui.KeyDown, func() {
-				if selector.index < 0 {
-					selector.index = 0
-				}
-				list.Focus()
+	popover := ui.PopoverBase(c.Key(state), anchor, &open, func(panel ui.Element) {
+		var width float32
+		switch state.kind {
+		case logBranchFilter:
+			width = logBranchMenuWidth
+		case logUserFilter:
+			width = logUserMenuWidth
+		}
+		a.logFilterMenuPage(c, p, panel, state, &state.main, width, state.kind.title()+" filter actions",
+			a.logFilterActions(state.kind, state.main.query != "", latest), filter)
+	})
+	if !open && r.logFilterMenu == state {
+		r.logFilterMenu = nil
+		if !popover.PressedOutside() {
+			anchor.Focus()
+		}
+	}
+}
+
+func filterLogActions(actions []logFilterAction, query string) []logFilterRow {
+	var rows []logFilterRow
+	var heading *logFilterAction
+	for _, action := range actions {
+		if action.heading {
+			heading = &action
+			continue
+		}
+		hit := matchPopupSpeedSearch(action.label, query)
+		if !hit.found {
+			continue
+		}
+		if heading != nil {
+			rows = append(rows, logFilterRow{logFilterAction: *heading})
+			heading = nil
+		}
+		rows = append(rows, logFilterRow{action, hit})
+	}
+	return rows
+}
+
+func (a *Workspace) logFilterMenuPage(c *ui.Context, p tokens, panel ui.Element, state *logFilterMenuState, page *logFilterMenuPage, minWidth float32, label string, actions []logFilterAction, filter logFilterControl) {
+	main := page == &state.main
+	rows := filterLogActions(actions, page.query)
+	if page.appliedQuery != page.query || page.selected < 0 || page.selected >= len(rows) {
+		page.appliedQuery, page.selected = page.query, -1
+		page.list = ui.ListState{}
+		prefix := strings.ToLower(page.query)
+		best := -1
+		for index, row := range rows {
+			if row.heading {
+				continue
+			}
+			label := strings.ToLower(row.label)
+			if label == prefix {
+				page.selected = index
+				break
+			}
+			rank := 0
+			if strings.HasPrefix(label, prefix) {
+				rank = 1
+			}
+			if rank > best {
+				best, page.selected = rank, index
+			}
+		}
+		if page.selected >= 0 {
+			page.list.ScrollIntoView(page.selected)
+		}
+	}
+	width, height := minWidth, float32(0)
+	rowInset := float32(2*(popupInset+popupBorder+popupRowInset) + gap)
+	r := a.repo()
+	pathIcons := state.kind == logPathsFilter && len(r.logRecentPaths) != 0
+	if state.kind == logBranchFilter {
+		rowInset += 2 * logActionSize
+	} else if pathIcons {
+		rowInset += logActionSize
+	}
+	for _, row := range rows {
+		if width < logFilterMenuMaxWidth {
+			width = max(width, logTextWidth(c, row.label)+rowInset)
+		}
+		height += row.height()
+	}
+	const clearHint = "Press Delete to clear the filter"
+	if main && filter.value != "" {
+		width = max(width, logTextWidth(c, clearHint)+rowInset)
+	}
+	if len(rows) == 0 {
+		width = max(width, logTextWidth(c, "No matching actions")+rowInset)
+		height = rowHeight
+	}
+	windowWidth, windowHeight := c.Size()
+	width = min(width, logFilterMenuMaxWidth, windowWidth-2*popupInset)
+	choose := func(row logFilterRow) {
+		if r.logFilterMenu != state {
+			return
+		}
+		if len(row.children) != 0 {
+			state.childLabel, state.child = row.label, &logFilterMenuPage{selected: -1}
+		} else if row.apply != nil {
+			r.logFilterMenu = nil
+			row.apply()
+		}
+	}
+	activate := func(submenuOnly bool) {
+		if page.selected < 0 || page.selected >= len(rows) {
+			return
+		}
+		row := rows[page.selected]
+		if !submenuOnly || len(row.children) != 0 {
+			choose(row)
+		}
+	}
+	logFilterPopoverPanel(panel, p, width, label).Children(func() {
+		if page.query != "" {
+			color := p.theme.Text
+			if len(rows) == 0 {
+				color = p.theme.Danger
+			}
+			ui.Row(c).FillWidth().Height(logToolbarHeight).Padding(0, popupRowInset).Gap(gap).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, commitIcons[logSearchIcon]).Size(logToolbarIconSize, logToolbarIconSize).TextColor(p.theme.TextMuted).Shrink(0)
+				ui.Text(c, page.query).Label("Filter speed search").TextColor(color).MinWidth(0).SingleLine().Ellipsis("…")
 			})
-			choices := a.logSelectorChoices()
-			query := strings.ToLower(strings.TrimSpace(selector.query))
-			if query != "" {
-				choices = slices.DeleteFunc(choices, func(choice logFilterChoice) bool {
-					return !strings.Contains(strings.ToLower(choice.label+" "+choice.detail), query)
-				})
-			}
-			if selector.index >= len(choices) {
-				selector.index = len(choices) - 1
-			}
-			selector.list.Selected = &selector.index
-			selector.list.Key = func(index int) any { return choices[index].value }
-			selector.list.Label = func(index int) string { return choices[index].label }
-			list = ui.List(c, &selector.list, len(choices), func(index int) {
-				choice := choices[index]
-				checked := selector.selected[choice.value]
-				ui.Row(c).Height(logActionSize).FillWidth().Gap(gap).AlignItems(ui.Center).Children(func() {
-					ui.Checkbox(c.Key("selected"), &checked, choice.label).Label("Select " + title + " " + choice.label).
-						Grow(1).MinWidth(0).OnChange(func() { selector.selected[choice.value] = checked })
-					if choice.detail != "" && choice.detail != choice.label {
-						ui.Text(c, choice.detail).FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted).SingleLine()
+			divider(c, p)
+		}
+		page.list.Selected = &page.selected
+		page.list.Header = func(i int) bool { return rows[i].heading }
+		page.list.Key = func(i int) any { return i }
+		list := ui.List(c.Key(page), &page.list, len(rows), func(i int) {
+			row := rows[i]
+			if row.heading {
+				ui.Row(c).Height(row.height()).FillWidth().Padding(0, popupRowInset).Gap(gap).Background(p.panel).AlignItems(ui.Center).Children(func() {
+					if row.label != "" {
+						ui.Text(c, row.label).FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted)
 					}
-					if selector.kind == logBranchSelector {
-						label, glyph := "Add "+choice.label+" to favorites", "☆"
-						if choice.favorite {
-							label, glyph = "Remove "+choice.label+" from favorites", "★"
-						}
-						ui.Button(c.Key("favorite"), glyph).Size(logActionSize, logActionSize).Label(label).Tooltip(label).
-							OnClick(func() {
-								if r.logFavorites == nil {
-									r.logFavorites = make(map[string]bool)
-								}
-								r.logFavorites[choice.value] = !r.logFavorites[choice.value]
-							})
-					}
+					ui.Box(c).Height(popupBorder).Grow(1).Background(p.theme.Border)
 				})
-			}).Height(logFilterChoiceListHeight).FillWidth().Label(listLabel)
-			if len(choices) == 0 {
-				list.Children(func() { ui.Text(c, "No matching choices").Padding(gap).TextColor(p.theme.TextMuted) })
+				return
 			}
-			if list.Shortcut(0, ui.KeySpace) && selector.index >= 0 && selector.index < len(choices) {
-				value := choices[selector.index].value
-				selector.selected[value] = !selector.selected[value]
+			a.logFilterActionRow(c, p, state, row, filter, pathIcons, func() {
+				page.selected = i
+				choose(row)
+			})
+		}).FillWidth().Height(min(height, popupRowLimit*rowHeight, windowHeight/2)).
+			Label(label).AutoFocus().OnSubmit(func() { activate(false) }).
+			OnShortcut(0, ui.KeyRight, func() { activate(true) }).
+			HandleInput(func(event ui.InputEvent) bool {
+				if event.Kind != ui.InputText {
+					return false
+				}
+				return appendPopupSearch(&page.query, event.Text)
+			})
+		if len(rows) == 0 {
+			list.Children(func() {
+				ui.Row(c).Height(rowHeight).Padding(0, popupRowInset).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "No matching actions").TextColor(p.theme.TextMuted)
+				})
+			})
+		}
+		if page.query != "" {
+			list.OnShortcut(0, ui.KeyBackspace, func() { backspacePopupSearch(&page.query) }).
+				OnShortcut(0, ui.KeyEscape, func() { page.query = "" })
+		} else if !main {
+			list.OnShortcut(0, ui.KeyLeft, func() { state.child = nil })
+		}
+		if main && state.kind == logUserFilter {
+			a.logFilterDataFeedback(c, p)
+		}
+		if main && filter.value != "" {
+			divider(c, p)
+			ui.Text(c, clearHint).Padding(popupInset).FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted)
+		}
+		panel.OnShortcut(0, ui.KeyDelete, func() {
+			if r.logFilterMenu == state && filter.value != "" {
+				r.logFilterMenu = nil
+				filter.clear()
 			}
-			if r.logFilterDataMessage != "" {
-				ui.Text(c, r.logFilterDataMessage).FillWidth().TextColor(p.theme.Danger)
-				ui.Button(c, "Retry").Label("Retry Log filter choices").OnClick(a.ensureLogFilterData)
-			}
-			logFilterApplyButtons(c, title, func() { r.logSelector = nil }, a.applyLogValueSelector)
-			panel.OnShortcut(ui.Cmd, ui.KeyEnter, a.applyLogValueSelector)
 		})
 	})
-	if !open {
-		r.logSelector = nil
+}
+
+func (a *Workspace) logFilterActionRow(c *ui.Context, p tokens, state *logFilterMenuState, row logFilterRow, filter logFilterControl, pathIcons bool, choose func()) {
+	control := ui.Row(c).Height(rowHeight).FillWidth().AlignItems(ui.Center).Padding(0, popupRowInset)
+	control.Children(func() {
+		if state.kind == logBranchFilter {
+			if row.ref == "" || row.label == "HEAD" {
+				ui.Box(c).Size(logActionSize, logActionSize).Shrink(0).Center().Children(func() {
+					if row.label == "HEAD" {
+						ui.Icon(c, favoriteIcon).Size(logToolbarIconSize, logToolbarIconSize).TextColor(p.favorite)
+					}
+				})
+			} else {
+				a.branchFavoriteButton(c, p, row.ref, row.label, control.Hovered(), nil, p.theme.TextMuted)
+			}
+		}
+		action := ui.ButtonBase(c).FillHeight().Grow(1).MinWidth(0).Row().AlignItems(ui.Center).Justify(ui.Start).TabStop(false).KeepFocus().
+			Label(row.label).Tooltip(row.tooltip).OnClick(choose)
+		if row.checkable {
+			action.Role(ui.RoleMenuItemCheckBox).Checked(row.checked)
+		}
+		action.Children(func() {
+			if pathIcons {
+				icon := ui.Box(c).Size(logActionSize, logActionSize).Shrink(0).Center()
+				if row.checked {
+					icon.Children(func() {
+						ui.Icon(c, logFilterCheckIcon).Size(logToolbarIconSize, logToolbarIconSize).TextColor(p.theme.Text)
+					})
+				}
+			}
+			branchMatchLabel(c, p, row.label, row.label, row.tooltip, row.hit.positions, 0)
+			if len(row.children) != 0 {
+				ui.Box(c).Grow(1)
+				ui.Icon(c, chevronRightIcon).Size(logToolbarIconSize, logToolbarIconSize).TextColor(p.theme.TextMuted).Shrink(0)
+			}
+		})
+	})
+	if child := state.child; child != nil && state.childLabel == row.label && len(row.children) != 0 {
+		open := true
+		popover := ui.PopoverBase(c.Key(child), control, &open, func(panel ui.Element) {
+			panel.AttachTo(control, ui.AnchorTopEnd, ui.AnchorTopStart)
+			a.logFilterMenuPage(c, p, panel, state, child, logUserMenuWidth, row.label+" filter actions", row.children, filter)
+		})
+		if !open && state.child == child {
+			state.child = nil
+			if !popover.PressedOutside() {
+				state.main.list.Focus(c)
+			}
+		}
 	}
 }
 
-func (a *Workspace) applyLogValueSelector() {
-	r, selector := a.repo(), a.repo().logSelector
-	if selector == nil {
-		return
+func (a *Workspace) branchFavoriteButton(c *ui.Context, p tokens, ref, label string, hovered bool, icon *ui.SVG, color ui.Color) {
+	favorite := a.repo().logFavorites[ref]
+	verb, suffix := "Add ", " to favorites"
+	if favorite {
+		verb, suffix = "Remove ", " from favorites"
 	}
-	choices := a.logSelectorChoices()
-	if selector.kind == logBranchSelector {
-		var values []string
-		for _, choice := range choices {
-			if selector.selected[choice.value] {
-				values = append(values, choice.value)
-			}
-		}
-		r.logSelector = nil
-		a.selectLogBranches(values)
-		return
-	}
-	byKey := make(map[string]domain.CommitLogUser, len(choices))
-	for _, user := range a.repositoryLogUsers() {
-		byKey[logUserKey(user)] = user
-	}
-	var values []domain.CommitLogUser
-	for _, choice := range choices {
-		if selector.selected[choice.value] {
-			values = append(values, byKey[choice.value])
+	tip := verb + label + suffix
+	button := ui.ButtonBase(c.Key("favorite")).Size(logActionSize, logActionSize).Shrink(0).Center().KeepFocus().TabStop(false).
+		Label(tip).Tooltip(tip).OnClick(func() { a.toggleBranchFavorite(ref) })
+	if hovered || button.Hovered() || favorite {
+		icon = favoriteIcon
+		if favorite {
+			color = p.favorite
 		}
 	}
-	r.logSelector = nil
-	a.selectLogUsers(values)
+	if icon != nil {
+		button.Children(func() { ui.Icon(c, icon).Size(logToolbarIconSize, logToolbarIconSize).TextColor(color) })
+	}
+}
+
+func (a *Workspace) toggleBranchFavorite(ref string) {
+	r := a.repo()
+	if r.logFavorites == nil {
+		r.logFavorites = make(map[string]bool)
+	}
+	if r.logFavorites[ref] {
+		delete(r.logFavorites, ref)
+	} else {
+		r.logFavorites[ref] = true
+	}
+}
+
+func shortenLogGroup(label string) string {
+	const recentLabelRunes = 40
+	if runes := []rune(label); len(runes) > recentLabelRunes {
+		return string(runes[:recentLabelRunes-1]) + "…"
+	}
+	return strings.TrimSpace(label)
 }

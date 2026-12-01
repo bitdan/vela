@@ -29,7 +29,25 @@ type RepositoryComparisonReader interface {
 	ReadComparisonChanges(context.Context, string, domain.RevisionComparison, []string) ([]domain.ComparisonChangeGroup, error)
 	ReadMissingBranchComparison(context.Context, domain.Repository, string) (domain.RevisionComparison, error)
 	ReadBranchComparison(context.Context, domain.Repository, string, bool) (domain.RevisionComparison, error)
+	ReadBranchPairComparison(ctx context.Context, repo domain.Repository, firstRef, secondRef string, includeFiles bool) (domain.RevisionComparison, error)
 	ReadComparisonCommits(context.Context, string, domain.RevisionComparison, int, int) (domain.CommitLogPage, error)
+}
+
+type comparisonReadOwnerKey struct{}
+
+type ComparisonReadOwner struct {
+	TabID  string
+	Bottom bool
+}
+
+// WithComparisonReadOwner keeps equal ranges in independent views cancellable.
+func WithComparisonReadOwner(ctx context.Context, tabID string, bottom bool) context.Context {
+	return context.WithValue(ctx, comparisonReadOwnerKey{}, ComparisonReadOwner{TabID: tabID, Bottom: bottom})
+}
+
+func ComparisonOwner(ctx context.Context) ComparisonReadOwner {
+	owner, _ := ctx.Value(comparisonReadOwnerKey{}).(ComparisonReadOwner)
+	return owner
 }
 
 type IndexWriter interface {

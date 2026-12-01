@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"vela/internal/application"
 	"vela/internal/domain"
@@ -175,11 +176,24 @@ func commandLabel(id commandID) string {
 	return deferredCommands[id]
 }
 
+var branchCompareMenuIcon, _ = mygo.NewMenuIconSVG(commitIcons[previewDiff], true)
+
 func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, label, reason string) {
 	if reason == "" {
 		reason = a.disabledFor(id, target)
 	}
 	item := m.Item(label).ID(string(id) + ":" + target.source + ":" + target.file.Path + ":" + strconv.Itoa(target.index)).Disabled(reason != "").Tooltip(reason)
+	if id == compareBranches && branchCompareMenuIcon != nil {
+		item.Icon(branchCompareMenuIcon)
+	}
+	if reason == "" {
+		switch id {
+		case compareBranches:
+			item.Tooltip("Compare selected branches with each other")
+		case showBranchFilesDiff:
+			item.Tooltip("Show diff between the selected branch heads")
+		}
+	}
 	if value, known := application.EffectiveShortcutForScope(a.Layout.Keymap, a.shortcutScope, string(id)); known {
 		sequence, err := application.ParseKeySequence(value)
 		if err == nil && sequence.Chord() {

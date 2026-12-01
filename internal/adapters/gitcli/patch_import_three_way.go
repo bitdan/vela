@@ -227,6 +227,13 @@ func (g *Executor) applyImportedPatchThreeWay(ctx context.Context, repo domain.R
 	if err := g.checkImportedPatchMergeDrivers(ctx, repo.Root, doc.Paths); err != nil {
 		return err
 	}
+	// --3way implies --index, which compares index stat data with the working
+	// file and does not look at content. The caller has already verified the
+	// content, so refresh stat data explicitly instead of relying on a side
+	// effect of some earlier read. A real edit still differs and stays dirty.
+	if _, err := g.runInput(ctx, repo.Root, "", "-c", "core.fsmonitor=false", "update-index", "-q", "--refresh"); err != nil {
+		return err
+	}
 	out, applyErr := g.runInput(ctx, repo.Root, doc.Text, append(importedPatchThreeWayArgs(doc), "-")...)
 	conflicts, err := g.importedPatchUnmerged(ctx, repo.Root, nil, doc, out, applyErr)
 	if err != nil {

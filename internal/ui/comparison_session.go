@@ -9,7 +9,7 @@ import (
 )
 
 func comparisonSnapshot(s *branchComparisonDialog) *application.ComparisonSnapshot {
-	saved := &application.ComparisonSnapshot{Ref: s.ref, Label: s.label, RightLabel: s.rightLabel, Left: s.comparison.Left, Right: s.comparison.Right, Boundary: s.comparison.AncestryBoundary, Split: s.split}
+	saved := &application.ComparisonSnapshot{Ref: s.ref, RightRef: s.rightRef, Label: s.label, RightLabel: s.rightLabel, Left: s.comparison.Left, Right: s.comparison.Right, Boundary: s.comparison.AncestryBoundary, Split: s.split}
 	for i, side := range s.sides {
 		if side == nil {
 			saved.Sides[i].Filter = s.filters[i]
@@ -55,6 +55,12 @@ func (a *Workspace) restoreComparisonTab(entry application.TabSnapshot) bool {
 	if value == nil || !fixedObjectID(value.Left) || !fixedObjectID(value.Right) || !strings.HasPrefix(entry.Source, "branch-compare:") || len(entry.Source) > 256 || a.ReadRepositoryComparisonCommits == nil {
 		return false
 	}
+	if value.RightRef != "" {
+		first, second := domain.BranchRefName(value.Ref), domain.BranchRefName(value.RightRef)
+		if first == "" || second == "" || first == second {
+			return false
+		}
+	}
 	for _, side := range value.Sides {
 		if application.ValidateComparisonLogFilter(side.Filter) != nil || side.Loaded < 0 || side.Loaded > 100000 || len(side.Selected) > 1000 {
 			return false
@@ -69,7 +75,7 @@ func (a *Workspace) restoreComparisonTab(entry application.TabSnapshot) bool {
 	if r.tabIndex(entry.Source) >= 0 {
 		return true
 	}
-	s := &branchComparisonDialog{open: true, ready: true, mode: "committed", root: a.Model.Active().Repository.Root, ref: value.Ref, label: value.Label, rightLabel: value.RightLabel, snapshot: a.Model.Active().Repository, tabID: entry.Source, split: comparisonSplit(value.Split, 50), restore: value, comparison: domain.RevisionComparison{Left: value.Left, Right: value.Right, AncestryBoundary: value.Boundary}}
+	s := &branchComparisonDialog{open: true, ready: true, mode: "committed", root: a.Model.Active().Repository.Root, ref: value.Ref, rightRef: value.RightRef, label: value.Label, rightLabel: value.RightLabel, snapshot: a.Model.Active().Repository, tabID: entry.Source, split: comparisonSplit(value.Split, 50), restore: value, comparison: domain.RevisionComparison{Left: value.Left, Right: value.Right, AncestryBoundary: value.Boundary}}
 	for i := range s.filters {
 		s.filters[i] = value.Sides[i].Filter
 	}

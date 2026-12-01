@@ -2,6 +2,17 @@ package domain
 
 import "strings"
 
+// BranchRefName returns the name of a local or remote-tracking branch ref.
+func BranchRefName(ref string) string {
+	if name, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		return name
+	}
+	if name, ok := strings.CutPrefix(ref, "refs/remotes/"); ok {
+		return name
+	}
+	return ""
+}
+
 // RevisionComparison fixes two commit identities. Empty Right identifies tracked
 // working files guarded by WorktreeVersion; changed content must be queried again.
 type RevisionComparison struct {

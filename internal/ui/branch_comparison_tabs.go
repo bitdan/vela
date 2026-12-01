@@ -1,10 +1,42 @@
 package ui
 
+func (s *branchComparisonDialog) isTreeComparison() bool {
+	return s.mode == "working" || s.mode == branchFilesMode
+}
+
 func comparisonTabTitle(s *branchComparisonDialog) string {
-	if s.mode == "working" {
+	switch s.mode {
+	case "working":
 		return "Changes Between " + displayBranch(s.label) + " and Current Working Tree"
+	case branchFilesMode:
+		return "Changes Between " + s.label + " and " + s.rightLabel
 	}
 	return "Compare: " + s.label + " and " + s.rightLabel
+}
+
+func (s *branchComparisonDialog) secondComparisonRef() string {
+	if s.rightRef != "" {
+		return s.rightRef
+	}
+	if s.mode == "working" {
+		return s.rightLabel
+	}
+	if s.rightLabel != "" && s.rightLabel != "Detached HEAD" {
+		return "refs/heads/" + s.rightLabel
+	}
+	if s.comparison.Right != "" {
+		return s.comparison.Right
+	}
+	return s.snapshot.Head
+}
+
+func (r *repoView) openComparisonTabIndex(s *branchComparisonDialog) int {
+	for i, entry := range r.tabs {
+		if other := entry.comparison; other != nil && other.mode == s.mode && other.ref == s.ref && other.secondComparisonRef() == s.secondComparisonRef() {
+			return i
+		}
+	}
+	return -1
 }
 
 // Dialog comparisons and editor comparisons have separate owners. Commands

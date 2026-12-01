@@ -316,6 +316,12 @@ func run(layoutPath string) error {
 				mygo.RunOnMain(func() { done(result, err); window.Invalidate() })
 			}()
 		}
+		workspace.ReadRepositoryBranchPair = func(ctx context.Context, repo domain.Repository, firstRef, secondRef string, includeFiles bool, done func(domain.RevisionComparison, error)) {
+			go func() {
+				result, err := comparisonReader.ReadBranchPairComparison(ctx, repo, firstRef, secondRef, includeFiles)
+				mygo.RunOnMain(func() { done(result, err); window.Invalidate() })
+			}()
+		}
 		workspace.ReadRepositoryComparisonChanges = func(ctx context.Context, root string, comparison domain.RevisionComparison, ids []string, done func([]domain.ComparisonChangeGroup, error)) {
 			go func() {
 				groups, err := comparisonReader.ReadComparisonChanges(ctx, root, comparison, ids)

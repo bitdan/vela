@@ -99,16 +99,17 @@ func TestWorkspaceScreenshots(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Date opens its preset menu; Select… opens the Select Period popup.
-		if err := tt.ChooseMenuItem("Select…"); err != nil {
-			t.Fatal(err)
-		}
 		if err := tt.Click("Last 7 days"); err != nil {
 			t.Fatal(err)
 		}
-		writeScreenshot(t, tt, filepath.Join(dir, name+"-log-date.png"))
-		if err := tt.Click("Cancel date filter"); err != nil {
+		if err := tt.Click("Date"); err != nil {
 			t.Fatal(err)
 		}
+		if err := tt.Click("Select…"); err != nil {
+			t.Fatal(err)
+		}
+		writeScreenshot(t, tt, filepath.Join(dir, name+"-log-date.png"))
+		tt.Key(0, native.KeyEscape)
 		detailsLayout := layout
 		detailsLayout.Top, detailsLayout.Files = 45, 40
 		details := native.NewTester(New(application.New(), detailsLayout).View, 1440, 900)
