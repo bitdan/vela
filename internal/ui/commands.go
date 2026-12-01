@@ -419,7 +419,7 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.openProjectTreePreview(target)
 		return
 	case openCode:
-		if target.focusEditor && a.activateProjectTreeFile(target, true) {
+		if target.focusEditor && target.projectFileOpen == nil && a.activateProjectTreeFile(target, true) {
 			return
 		}
 	}

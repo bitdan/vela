@@ -35,13 +35,20 @@ func (a *Workspace) projectToolbar(c *ui.Context, p tokens, folders map[string][
 		})
 		ui.Box(c).Width(1).Height(16).Background(p.theme.Border)
 		commitIcon(c, projectLocateIcon, "Select Opened File").Tooltip("Select Opened File").Disabled(!canLocate).
-			OnClick(func() { r.projectLocate = a.activeDocument().path })
+			OnClick(func() {
+				r.projectNavigation++
+				r.projectLocate = a.activeDocument().path
+			})
 		commitIcon(c, expandChanges, "Expand Project Tree").Tooltip("Expand All").OnClick(func() {
+			r.projectNavigation++
 			for folder := range folders {
 				r.project.Open.Add(folder)
 			}
 		})
-		commitIcon(c, collapseChanges, "Collapse Project Tree").Tooltip("Collapse All").OnClick(func() { r.project.Open.Clear() })
+		commitIcon(c, collapseChanges, "Collapse Project Tree").Tooltip("Collapse All").OnClick(func() {
+			r.projectNavigation++
+			r.project.Open.Clear()
+		})
 		commitIcon(c, projectViewIcon, "Project View Options").Tooltip("Project View Options").Menu(func(m *ui.Menu) {
 			logCheck(m, "Show File Paths", &r.projectShowPaths)
 		})

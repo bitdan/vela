@@ -24,15 +24,15 @@ func connectWriteTasks(a *ui.Workspace, invalidate func()) {
 		})
 	}
 	originalManageProjectFiles := a.ManageProjectFiles
-	a.ManageProjectFiles = func(ctx context.Context, repo domain.Repository, op domain.ProjectFileOperation, done func(domain.Repository, error, error)) {
+	a.ManageProjectFiles = func(ctx context.Context, repo domain.Repository, op domain.ProjectFileOperation, done func(domain.Repository, string, error, error)) {
 		ctx, finish, err := trackTask(a, invalidate, ctx, repo.Root, "Manage Project Files", taskKey("ManageProjectFiles"), 5*time.Minute, a.TaskWriteCancellation())
 		if err != nil {
-			done(repo, err, nil)
+			done(repo, "", err, nil)
 			return
 		}
-		originalManageProjectFiles(ctx, repo, op, func(v0 domain.Repository, v1 error, v2 error) {
-			finish(errors.Join(v1, v2), writeTaskResult(v1, v2))
-			done(v0, v1, v2)
+		originalManageProjectFiles(ctx, repo, op, func(updated domain.Repository, destination string, err, refreshErr error) {
+			finish(errors.Join(err, refreshErr), writeTaskResult(err, refreshErr))
+			done(updated, destination, err, refreshErr)
 		})
 	}
 	originalCloneRepository := a.CloneRepository

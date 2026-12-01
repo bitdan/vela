@@ -119,14 +119,18 @@ func run(layoutPath string) error {
 				mygo.RunOnMain(func() { done(snapshot, err); window.Invalidate() })
 			}()
 		}
-		workspace.ManageProjectFiles = func(ctx context.Context, repo domain.Repository, op domain.ProjectFileOperation, done func(domain.Repository, error, error)) {
+		workspace.ManageProjectFiles = func(ctx context.Context, repo domain.Repository, op domain.ProjectFileOperation, done func(domain.Repository, string, error, error)) {
 			go func() {
 				err := projectFiles.ExecuteProjectFileOperation(ctx, repo, op)
+				destination := ""
+				if err == nil {
+					destination = op.Destination
+				}
 				application.ReportTaskProgress(ctx, "Refreshing original repository after operation")
 				refreshCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
-				updated, refreshErr := git.ReadRepository(refreshCtx, repo.Root)
-				mygo.RunOnMain(func() { done(updated, err, refreshErr); window.Invalidate() })
+				updated, destination, refreshErr := git.ReadProjectFileResult(refreshCtx, repo, destination)
+				mygo.RunOnMain(func() { done(updated, destination, err, refreshErr); window.Invalidate() })
 			}()
 		}
 		workspace.OpenProjectFolder = func(root, name string, done func(error)) {

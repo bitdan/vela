@@ -112,6 +112,48 @@ func TestRefreshRepositoryFileListing(t *testing.T) {
 	}
 }
 
+func TestReadProjectFileResultObservesExactDestination(t *testing.T) {
+	t.Parallel()
+	f := newWorkflow(t)
+	f.write(".gitignore", "*.local\n")
+	if err := os.Mkdir(filepath.Join(f.root, "Project Folder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.write("Project Folder/ignored sibling.local", "unrelated")
+	repo := f.read()
+	const target = "Project Folder/新 file.local"
+	requested := target
+	if runtime.GOOS == "windows" {
+		requested = "project folder/新 file.local"
+	}
+	ctx := t.Context()
+	op := domain.ProjectFileOperation{Action: domain.CreateProjectFile, Destination: requested}
+	if err := (ProjectFiles{Git: f.g}).ExecuteProjectFileOperation(ctx, repo, op); err != nil {
+		t.Fatal(err)
+	}
+	repo, resolved, err := f.g.ReadProjectFileResult(ctx, repo, requested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved != target || !slices.Equal(repo.ProjectDestinations, []string{target}) {
+		t.Fatalf("destination = %q, observations = %q", resolved, repo.ProjectDestinations)
+	}
+	files := filesByPath(repo.Project)
+	if files[target].Path != target || files["Project Folder/ignored sibling.local"].Path != "" || files["project folder/新 file.local"].Path != "" {
+		t.Fatalf("unexpected Project files: %+v", repo.Project)
+	}
+	if err := os.Remove(filepath.Join(f.root, filepath.FromSlash(target))); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := f.g.RefreshRepository(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated.ProjectDestinations) != 0 || filesByPath(updated.Project)[target].Path != "" {
+		t.Fatalf("refresh retained a deleted destination: %+v", updated.Project)
+	}
+}
+
 func TestStatusFileListingPreservesNULPaths(t *testing.T) {
 	t.Parallel()
 	const untracked = "untracked 中文\nfile.txt"

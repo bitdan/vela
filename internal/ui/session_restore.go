@@ -196,4 +196,7 @@ func (a *Workspace) cancelSessionNavigation() {
 	stopRead(&a.sessionRestore)
 	a.repo().pendingActiveTab = ""
 	a.cancelProjectTreePreview()
+	if request := a.repositoryFileRead; request != nil && request.projectFileOpen != nil {
+		stopRead(&a.repositoryFileRead)
+	}
 }

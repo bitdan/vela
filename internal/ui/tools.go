@@ -287,6 +287,10 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	// MyGo submits a double-click on press, then focuses the list when the
 	// row handles release. Open the editor after that selection input.
 	list.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
+			r.projectNavigation++
+			r.projectLocate = ""
+		}
 		switch {
 		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
 			r.projectPointerDown, r.projectPointerOpen = true, ""
@@ -327,7 +331,7 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	if r.projectLocate != "" {
 		for i := range r.project.Rows() {
 			if r.project.Item(i) == r.projectLocate {
-				r.projectIndex = i
+				r.project.List.Choose(i)
 				r.project.List.ScrollTo(i, ui.Center)
 				break
 			}

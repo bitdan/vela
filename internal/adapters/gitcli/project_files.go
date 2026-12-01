@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -25,6 +26,97 @@ type ProjectFiles struct {
 
 const projectTreeBytes = 256 << 20
 const projectTreeEntries = 10000
+
+// Windows accepts differently cased parent components. Match Git's spelling
+// on disk so a write neither creates a second tree branch nor retargets tabs
+// to an alias.
+func projectDestinationSpelling(root, destination string) string {
+	if runtime.GOOS != "windows" || projectPath(destination, false) != nil {
+		return destination
+	}
+	fsRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return destination
+	}
+	defer fsRoot.Close()
+	if ordinaryProjectPath(fsRoot, destination, false) != nil {
+		return destination
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return destination
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(resolvedRoot, filepath.FromSlash(destination)))
+	if err != nil {
+		return destination
+	}
+	relative, err := filepath.Rel(resolvedRoot, resolved)
+	if err == nil {
+		spelling := filepath.ToSlash(relative)
+		if strings.EqualFold(spelling, destination) {
+			return spelling
+		}
+	}
+	return destination
+}
+
+// Git collapses nested untracked directories and omits ignored files. Recheck
+// exact destinations of recent Project writes so those items can be revealed.
+func readProjectDestinations(ctx context.Context, repo *domain.Repository, destinations []string) error {
+	const maxProjectDestinations = 128
+	pending := make(map[string]bool, len(destinations))
+	for _, name := range destinations {
+		pending[name] = true
+	}
+	for _, dir := range repo.ProjectDirectories {
+		delete(pending, dir)
+	}
+	for _, file := range repo.Project {
+		if len(pending) == 0 {
+			return nil
+		}
+		delete(pending, file.Path)
+		for dir := path.Dir(file.Path); dir != "."; dir = path.Dir(dir) {
+			delete(pending, dir)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(repo.Root)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, name := range destinations {
+		if len(repo.ProjectDestinations) == maxProjectDestinations {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !pending[name] {
+			continue
+		}
+		delete(pending, name)
+		if projectPath(name, false) != nil || ordinaryProjectPath(root, name, false) != nil {
+			continue
+		}
+		info, err := root.Lstat(filepath.FromSlash(name))
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			repo.ProjectDirectories = append(repo.ProjectDirectories, name)
+		} else if info.Mode().IsRegular() {
+			repo.Project = append(repo.Project, domain.File{Path: name})
+		} else {
+			continue
+		}
+		repo.ProjectDestinations = append(repo.ProjectDestinations, name)
+	}
+	return nil
+}
 
 func projectPath(name string, rootAllowed bool) error {
 	if rootAllowed && name == "." {

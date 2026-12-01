@@ -58,6 +58,7 @@ type repoView struct {
 	projectIndex, shelfIndex                          int
 	projectReady, projectShowPaths                    bool
 	projectLocate                                     string
+	projectNavigation                                 uint64
 	projectFocus, projectPointerDown                  bool
 	projectPointerOpen                                string
 	emptyEditorFocus                                  bool
@@ -193,7 +194,7 @@ type Workspace struct {
 	projectReplaceWriting           string
 	ReplaceProjectFiles             func(context.Context, domain.Repository, application.ProjectReplaceInput, func(domain.Repository, application.ProjectReplaceResult, error, error))
 	InspectProjectPath              func(context.Context, domain.Repository, string, func(domain.ProjectPathSnapshot, error))
-	ManageProjectFiles              func(context.Context, domain.Repository, domain.ProjectFileOperation, func(domain.Repository, error, error))
+	ManageProjectFiles              func(context.Context, domain.Repository, domain.ProjectFileOperation, func(domain.Repository, string, error, error))
 	OpenProjectFolder               func(string, string, func(error))
 	shelfGroupDialog                *shelfGroupDialog
 	changelistDialog                *changelistDialog

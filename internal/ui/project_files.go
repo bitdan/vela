@@ -28,6 +28,21 @@ type projectFileDialog struct {
 	request                    *readRequest
 }
 
+type projectFileNavigation struct {
+	repository, tree uint64
+	tabID, toolPage  string
+	hidden           bool
+}
+
+func (a *Workspace) currentProjectFileNavigation() projectFileNavigation {
+	r := a.repo()
+	nav := projectFileNavigation{repository: a.repositoryNavigation, tree: r.projectNavigation, toolPage: r.toolPage, hidden: a.Layout.HideCommit}
+	if entry := a.activeDocument(); entry != nil {
+		nav.tabID = entry.id
+	}
+	return nav
+}
+
 func isProjectFileCommand(id commandID) bool {
 	switch id {
 	case newProjectFile, newProjectDirectory, renameFile, deleteFile, cutProjectFile, copyProjectFile, pasteProjectFile, addIgnore, openInExplorer, applyProjectFile, closeProjectFile:
@@ -229,6 +244,7 @@ func (a *Workspace) applyProjectFile() {
 	op := s.op
 	op.Destination = s.destination
 	repo := a.Model.Active().Repository
+	navigation := a.currentProjectFileNavigation()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	// Protect source buffers against new input while a disk action is in flight.
 	locked := map[*editor.State]bool{}
@@ -252,7 +268,9 @@ func (a *Workspace) applyProjectFile() {
 	a.closeProjectSearchDialog()
 	a.beginRepositoryWrite(repo.Root, "Updating project files…", cancel)
 	a.projectFileWriting = repo.Root
-	a.ManageProjectFiles(ctx, repo, op, func(updated domain.Repository, err, refreshErr error) {
+	a.ManageProjectFiles(ctx, repo, op, func(updated domain.Repository, destination string, err, refreshErr error) {
+		navigate := err == nil && ctx.Err() == nil && refreshErr == nil && updated.Root == repo.Root &&
+			a.Model.Active().Repository.Root == repo.Root && a.repositoryFileRead == nil && navigation == a.currentProjectFileNavigation()
 		a.projectFileWriting = ""
 		for state, readOnly := range locked {
 			state.ReadOnly = readOnly
@@ -265,6 +283,9 @@ func (a *Workspace) applyProjectFile() {
 		if err != nil {
 			return
 		}
+		if destination != "" {
+			op.Destination = destination
+		}
 		for i, session := range a.Model.Sessions {
 			if session.Repository.Root != repo.Root {
 				continue
@@ -273,9 +294,6 @@ func (a *Workspace) applyProjectFile() {
 			if op.Action == domain.MoveProjectPath || op.Action == domain.TrashProjectPath {
 				a.updateProjectFileTabs(r, repo.Root, op)
 			}
-			if op.Destination != "" {
-				r.projectLocate = op.Destination
-			}
 		}
 		if op.Action == domain.MoveProjectPath && a.projectClipboard != nil && a.projectClipboard.root == repo.Root && a.projectClipboard.source == op.Source {
 			a.projectClipboard = nil
@@ -283,7 +301,32 @@ func (a *Workspace) applyProjectFile() {
 		if op.Action == domain.IgnoreProjectPath {
 			a.refreshOpenFileViews(repo.Root, ".gitignore")
 		}
+		if navigate && op.Destination != "" {
+			a.revealProjectFileResult(op)
+		}
 	})
+}
+
+func (a *Workspace) revealProjectFileResult(op domain.ProjectFileOperation) {
+	r := a.repo()
+	file, hasFile := r.projectTree.byPath[op.Destination]
+	_, hasDir := r.projectTree.children[op.Destination]
+	directory := op.Action == domain.CreateProjectDirectory || op.Source.Directory
+	if (directory && !hasDir) || (!directory && !hasFile) {
+		a.record("Project file action completed · Could not locate " + op.Destination)
+		return
+	}
+	r.projectLocate = op.Destination
+	if op.Action != domain.CreateProjectFile {
+		r.projectFocus = !a.Layout.HideCommit && r.toolPage == commandLabel(openProject)
+		return
+	}
+	if a.ReadRepositoryFile == nil {
+		a.record("Project file action completed · Could not open " + op.Destination)
+		return
+	}
+	navigation := a.currentProjectFileNavigation()
+	a.run(openCode, commandTarget{source: "project", file: file, focusEditor: true, projectFileOpen: &navigation})
 }
 
 func (a *Workspace) updateProjectFileTabs(r *repoView, root string, op domain.ProjectFileOperation) {
