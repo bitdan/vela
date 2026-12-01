@@ -45,6 +45,7 @@ type Repository struct {
 	HeadIsRoot              bool
 	Project                 []File
 	ProjectDirectories      []string
+	ProjectDestinations     []string // Observed write targets omitted from Git's listing.
 	RemoteBranches          map[string]bool
 	Refs                    map[string]string
 	RemoteSymrefs           map[string]string

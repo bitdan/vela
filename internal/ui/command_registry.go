@@ -57,6 +57,9 @@ const (
 	applyIncomingBlock commandID = "merge.apply-incoming-block"
 	saveMergeResult    commandID = "merge.save-result"
 	closeMergeEditor   commandID = "merge.close-editor"
+
+	toggleProjectFolder  commandID = "project.toggle-folder"
+	toggleProjectCompact commandID = "project.toggle-compact-middle-packages"
 )
 
 type commandTarget struct {
@@ -72,9 +75,15 @@ type commandTarget struct {
 	branchPair        branchPair
 	file              domain.File
 	editorState       *editor.State
+	focusEditor       bool
+	projectFileOpen   *projectFileNavigation
+
+	projectMoveDirectory string
 }
 
 var commands = map[commandID]string{
+	previewProjectFile: "Preview Project File", keepProjectPreview: "Keep Tab Open",
+	commandProjectCopyTo: "Copy…", commandProjectMoveTo: "Move…",
 	newShelfGroup: "New Shelf Group…", renameShelfGroup: "Rename Shelf Group…", deleteShelfGroup: "Delete Shelf Group…", moveShelfGroup: "Move Shelf to Group", filterShelfGroup: "Filter Shelf Group", applyShelfGroup: "Apply Shelf Group", cancelShelfGroup: "Cancel Shelf Group",
 	toggleInlineBlame: "Inline Blame", inlineCommitDetails: "Line Commit Details", closeInlineDetails: "Close Line Commit Details",
 	closeLineHistory: "Close Line History", moreLineHistory: "Load More Line History", selectLineHistory: "Inspect Line History Commit", nextLineHistoryHunk: "Next Range Hunk", previousLineHistoryHunk: "Previous Range Hunk",
@@ -120,8 +129,10 @@ var commands = map[commandID]string{
 	focusBranchSearch: "Search Branches",
 	showSearch:        "Search Everywhere", showSearchActions: "Search Actions", toggleBranches: "Toggle Branches", toggleDetails: "Toggle Commit Details",
 	goToFile: "Go to File", showRecentFiles: "Recent Files", focusProject: "Project Navigation",
-	toggleMainMenu:      "Main menu",
-	expandBranchFolders: "Expand Branch Folders", collapseBranchFolders: "Collapse Branch Folders",
+	toggleProjectFolder:  "Toggle Project Folder",
+	toggleProjectCompact: "Compact Middle Packages",
+	toggleMainMenu:       "Main menu",
+	expandBranchFolders:  "Expand Branch Folders", collapseBranchFolders: "Collapse Branch Folders",
 	showLoading: "Show mock loading", showError: "Show mock error", retryHistory: "Retry history",
 	switchRepo: "Switch repository", toggleGit: "Toggle Git", toggleCommit: "Toggle Commit",
 	toggleTheme: "Switch theme", closeTab: "Close active tab", openDiff: "Show Diff in a New Tab",

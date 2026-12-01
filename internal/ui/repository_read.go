@@ -13,7 +13,9 @@ import (
 )
 
 type readRequest struct {
-	cancel context.CancelFunc
+	cancel          context.CancelFunc
+	projectPreview  *projectPreviewOpen
+	projectFileOpen *projectFileNavigation
 }
 
 func stopRead(request **readRequest) {
@@ -132,6 +134,9 @@ func (a *Workspace) installRepository(repo domain.Repository) int {
 		view.split, view.splitMoved, view.splitSize, view.splitVertical = oldView.split, oldView.splitMoved, oldView.splitSize, oldView.splitVertical
 		view.toolPage, view.console, view.consoleOpen = oldView.toolPage, oldView.console, oldView.consoleOpen
 		view.project, view.projectReady, view.projectShowPaths = oldView.project, oldView.projectReady, oldView.projectShowPaths
+		view.projectCompact = oldView.projectCompact
+		view.projectIndex, view.projectNavigation = oldView.projectIndex, oldView.projectNavigation
+		view.reconcileProjectCompaction(oldView.projectTree.compact)
 		view.commitGroup, view.historyGroup = oldView.commitGroup, oldView.historyGroup
 		view.changelistFilter = oldView.changelistFilter
 		view.historyHideDetails, view.historyPreview = oldView.historyHideDetails, oldView.historyPreview
@@ -175,7 +180,7 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 	switch id {
 	case showBlame:
 		source = "blame:" + a.blameRevision(target)
-	case openCode, openRightSplit:
+	case openCode, openRightSplit, previewProjectFile:
 		if id == openRightSplit && target.tabID != "" && a.repo().tabIndex(target.tabID) >= 0 {
 			a.splitTab(target.tabID, false, false)
 			return
@@ -203,7 +208,10 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 	a.repo().mergeActive = ""
 	stopRead(&a.repositoryFileRead)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	request := &readRequest{cancel: cancel}
+	request := &readRequest{cancel: cancel, projectFileOpen: target.projectFileOpen}
+	if id == previewProjectFile {
+		request.projectPreview = &projectPreviewOpen{path: file.Path}
+	}
 	a.repositoryFileRead = request
 	var comparison *branchComparisonDialog
 	if target.tabID != "" {
@@ -212,7 +220,9 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 			comparison.diffRequest = request
 		}
 	}
-	a.status = "Loading " + file.Path + "…"
+	if request.projectFileOpen == nil {
+		a.status = "Loading " + file.Path + "…"
+	}
 	readSource := source
 	if id == openRevision {
 		readSource = "revision:" + source
@@ -229,6 +239,9 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 			err = ctx.Err()
 		}
 		stopRead(&a.repositoryFileRead)
+		if request.projectFileOpen != nil && *request.projectFileOpen != a.currentProjectFileNavigation() {
+			return
+		}
 		if comparison != nil {
 			r := a.repo()
 			if !currentComparison || !a.comparisonAlive(comparison) || !comparison.ready ||
@@ -237,6 +250,10 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 			}
 		}
 		if err != nil {
+			if request.projectFileOpen != nil {
+				a.record("Project file action completed · Could not open " + file.Path + " · " + err.Error())
+				return
+			}
 			if id == compareBranch && errors.Is(err, application.ErrFileNotInRevision) {
 				a.record(fileRefMissingMessage(target.source, file.Path))
 				return
@@ -256,7 +273,27 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 		case showBlame:
 			a.openCode(source, resolved)
 		case openCode:
+			if request.projectFileOpen != nil {
+				if _, present := a.projectTree().byPath[file.Path]; resolved.Path != file.Path || !present {
+					a.record("Project file action completed · Could not open " + file.Path + " · Project file changed")
+					return
+				}
+			}
 			a.openCode("project", resolved)
+			if target.focusEditor {
+				a.focusProjectTreeFileEditor()
+			}
+		case previewProjectFile:
+			if _, ok := a.projectTree().byPath[file.Path]; resolved.Path != file.Path || !ok {
+				a.record("Could not preview file · Project file changed")
+				return
+			}
+			if request.projectPreview.keep {
+				a.openCode("project", resolved)
+				a.focusProjectTreeFileEditor()
+			} else {
+				a.openProjectPreviewCode(resolved)
+			}
 		case openRevision:
 			a.openCode("revision:"+source, resolved)
 		case openRightSplit:

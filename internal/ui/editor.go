@@ -65,17 +65,46 @@ func diffTab(source string, f domain.File) tab {
 }
 
 func (a *Workspace) openCode(source string, f domain.File) {
-	a.repo().preview = nil
+	a.openCodeTab(source, f, false)
+}
+
+func (a *Workspace) openProjectPreviewCode(f domain.File) {
+	a.openCodeTab("project", f, true)
+	r := a.repo()
+	if r.tabs[r.active].isProjectPreview() {
+		r.pendingTabs = slices.DeleteFunc(r.pendingTabs, isSavedProjectPreview)
+	}
+}
+
+func (a *Workspace) activateProjectCode(path string, keep bool) bool {
+	r := a.repo()
+	if !r.activate("code:project:" + path) {
+		return false
+	}
+	r.preview = nil
+	r.mergeActive = ""
+	if keep {
+		r.tabs[r.active].projectPreview = false
+	}
+	return true
+}
+
+func (a *Workspace) openCodeTab(source string, f domain.File, preview bool) {
+	r := a.repo()
+	r.preview = nil
 	id := "code:" + source + ":" + f.Path
-	if a.activate(id) {
-		current := &a.repo().tabs[a.repo().active]
+	if r.activate(id) {
+		current := &r.tabs[r.active]
+		if !preview {
+			current.projectPreview = false
+		}
 		if a.Model.Active().Repository.Root != "" && current.file != f {
 			if current.code.Buffer.Modified() {
 				return
 			}
 			buffer := current.code.Buffer
 			cursor, scroll := current.code.Cursor(), current.code.ScrollY()
-			buffer.Reset(f.New)
+			current.resetCodeBuffer(f.New)
 			buffer.SetLanguage(editor.LanguageFor(f.Path))
 			if strings.HasPrefix(source, "blame:") {
 				buffer.SetLanguage(nil)
@@ -89,7 +118,7 @@ func (a *Workspace) openCode(source string, f domain.File) {
 				current.document.draftBase = nil
 			}
 			applyEditorFileType(current)
-			if split := a.repo().split; split != nil && split.code != nil && split.code.Buffer == buffer {
+			if split := r.split; split != nil && split.code != nil && split.code.Buffer == buffer {
 				split.file = f
 				split.code.ReadOnly = current.code.ReadOnly
 			}
@@ -102,22 +131,32 @@ func (a *Workspace) openCode(source string, f domain.File) {
 	if strings.HasPrefix(source, "blame:") {
 		buffer.SetLanguage(nil)
 	}
-	r := a.repo()
-	r.active = len(r.tabs)
-	r.tabs = append(r.tabs, tab{id: id, title: path.Base(f.Path), path: f.Path, source: source, context: "Editor · " + source, file: f,
+	entry := tab{id: id, title: path.Base(f.Path), path: f.Path, source: source, context: "Editor · " + source, file: f,
 		document: &editorDocument{},
-		code:     &editor.State{Buffer: buffer, ReadOnly: a.sourceReadOnly(source, f)}})
+		code:     &editor.State{Buffer: buffer, ReadOnly: a.sourceReadOnly(source, f)}}
 	if strings.HasPrefix(source, "blame:") {
-		r.tabs[r.active].title = "Blame · " + path.Base(f.Path)
-		r.tabs[r.active].context = "Blame · " + strings.TrimPrefix(source, "blame:")
+		entry.title = "Blame · " + path.Base(f.Path)
+		entry.context = "Blame · " + strings.TrimPrefix(source, "blame:")
 	}
-	a.recoverPendingEditorDraft(&r.tabs[r.active])
+	a.recoverPendingEditorDraft(&entry)
+	if preview && !entry.pinned && !entry.modified() {
+		entry.projectPreview = true
+		entry.projectPreviewVersion = buffer.Version()
+		if index := slices.IndexFunc(r.tabs, tab.isProjectPreview); index >= 0 {
+			r.tabs[index] = entry
+			r.active = index
+			return
+		}
+	}
+	r.active = len(r.tabs)
+	r.tabs = append(r.tabs, entry)
 }
 
 func (a *Workspace) splitTab(id string, vertical, move bool) {
 	a.cancelSessionNavigation()
 	r := a.repo()
 	index := r.tabIndex(id)
+	r.tabs[index].projectPreview = false
 	entry := r.tabs[index]
 	if move {
 		if r.active == index && len(r.tabs) > 1 {
@@ -267,7 +306,12 @@ func (a *Workspace) editor(c *ui.Context, p tokens) {
 							}
 							ui.ButtonBase(c).Height(controlHeight).Padding(0, gap).Center().Label(entry.title).Tooltip(tabTip).
 								ContextMenu(func(m *ui.Menu) { a.tabMenu(m, entry, false) }).
-								Children(func() { ui.Text(c, label).SingleLine() }).
+								Children(func() {
+									text := ui.Text(c, label).SingleLine()
+									if entry.isProjectPreview() {
+										text.Italic()
+									}
+								}).
 								OnClick(func() { a.cancelSessionNavigation(); r.preview = nil; r.active = i })
 							target := commandTarget{tabID: entry.id}
 							reason := a.disabledFor(closeTab, target)

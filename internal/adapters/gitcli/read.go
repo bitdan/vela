@@ -15,14 +15,27 @@ import (
 )
 
 func (g *Executor) ReadRepository(ctx context.Context, directory string) (domain.Repository, error) {
-	return g.readRepository(ctx, directory, nil)
+	return g.readRepository(ctx, directory, nil, nil)
 }
 
 func (g *Executor) RefreshRepository(ctx context.Context, previous domain.Repository) (domain.Repository, error) {
-	return g.readRepository(ctx, previous.Root, &previous)
+	return g.readRepository(ctx, previous.Root, &previous, previous.ProjectDestinations)
 }
 
-func (g *Executor) readRepository(ctx context.Context, directory string, previous *domain.Repository) (domain.Repository, error) {
+// ReadProjectFileResult refreshes the repository after a Project action. If the
+// write succeeded, destination is the exact path to recover from disk when
+// Git's listing does not show it.
+func (g *Executor) ReadProjectFileResult(ctx context.Context, previous domain.Repository, destination string) (domain.Repository, string, error) {
+	destinations := previous.ProjectDestinations
+	if destination != "" {
+		destination = projectDestinationSpelling(previous.Root, destination)
+		destinations = append([]string{destination}, destinations...)
+	}
+	repo, err := g.readRepository(ctx, previous.Root, nil, destinations)
+	return repo, destination, err
+}
+
+func (g *Executor) readRepository(ctx context.Context, directory string, previous *domain.Repository, projectDestinations []string) (domain.Repository, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var repo domain.Repository
@@ -99,6 +112,11 @@ func (g *Executor) readRepository(ctx context.Context, directory string, previou
 		}
 	}
 	repo.Project = files.project(repo.Staged, repo.Working)
+	if len(projectDestinations) > 0 && repo.Root == directory {
+		if err := readProjectDestinations(ctx, &repo, projectDestinations); err != nil {
+			return repo, err
+		}
+	}
 	includeUpstreams, err := g.readRefConfig(ctx, &repo)
 	if err != nil {
 		return repo, err

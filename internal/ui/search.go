@@ -191,7 +191,7 @@ func (a *Workspace) searchResults(category searchCategory, query string) []searc
 	}
 	if category == searchActions || (category == searchAll && query != "") {
 		for _, id := range []commandID{reloadProjectFile, copyPatch, createPatch, stageHunk, unstageHunk, discardHunk, saveSourceFile, cloneRepo, cancelGitTask, newTag, renameBranch, deleteBranch, switchRepo, toggleCommit, toggleGit, toggleBranches, toggleDetails, restoreLayout, toggleTheme,
-			closeTab, openProject, openShelf, toggleConsole, showLog, refreshLog, showSettings, showCommitOptions, showLoading, showError, retryHistory,
+			closeTab, keepProjectPreview, openProject, openShelf, toggleConsole, showLog, refreshLog, showSettings, showCommitOptions, showLoading, showError, retryHistory,
 			goToFile, showRecentFiles, focusProject, manageRemotes, openLocalRepository, newBranch, fetch, pull, push, updateProject,
 			mergeBranch, rebaseBranch, cherryPick, revertCommit, continueMerge, abortMerge, splitRebaseCommit, continueRebase, skipRebase, abortRebase,
 			continueSequence, skipSequence, abortSequence, toggleBookmark, nextBookmark, previousBookmark, clearBookmarks, fileType, findInProject, replaceInProject, newChangelist, editChangelist, shelve} {
@@ -254,6 +254,7 @@ func (a *Workspace) chooseSearchResult(result searchResult, split bool) {
 		a.run(result.action, target)
 		return
 	}
+	a.cancelSessionNavigation()
 	target := commandTarget{source: "project", file: result.document.file, tabID: result.document.tabID}
 	r := a.repo()
 	if target.tabID != "" && r.tabIndex(target.tabID) < 0 {

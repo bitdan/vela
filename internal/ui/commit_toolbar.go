@@ -21,6 +21,7 @@ const viewChangeOptions commandID = "changes.view-options"
 
 var commitIcons = map[commandID]*ui.SVG{
 	projectNewIcon:         changeIcon("M8 2v12M2 8h12"),
+	projectRefactorIcon:    changeIcon("M2 5h12l-3-3m3 3-3 3M14 11H2l3 3m-3-3 3-3"),
 	projectLocateIcon:      changeIcon("M8 1v4m0 6v4M1 8h4m6 0h4M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0z"),
 	projectViewIcon:        changeIcon("M8 3h.01M8 8h.01M8 13h.01"),
 	historicalDiffIcon:     changeIcon("M2 5h12l-3-3m3 3-3 3M14 11H2l3-3m-3 3 3 3"),

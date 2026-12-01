@@ -32,6 +32,24 @@ const (
 func (t tab) modified() bool { return t.code != nil && t.code.Buffer.Modified() }
 func (t tab) readOnly() bool { return t.code == nil || t.code.ReadOnly }
 
+func (t tab) isProjectPreview() bool {
+	// Checking the version also keeps a tab fixed when an edit is undone.
+	return t.projectPreview && !t.pinned && t.code.Buffer.Version() == t.projectPreviewVersion && !t.modified()
+}
+
+func (t *tab) resetCodeBuffer(text string) {
+	preview := t.isProjectPreview()
+	t.code.Buffer.Reset(text)
+	if preview {
+		t.projectPreviewVersion = t.code.Buffer.Version()
+	}
+}
+
+func (a *Workspace) keepProjectPreview(target commandTarget) {
+	r := a.repo()
+	r.tabs[r.tabIndex(target.tabID)].projectPreview = false
+}
+
 func (r *repoView) tabIndex(id string) int {
 	if len(r.tabs) == 0 {
 		return -1
@@ -103,6 +121,12 @@ func (a *Workspace) tabDisabled(id commandID, t commandTarget) string {
 		return "Select an editor tab"
 	}
 	switch id {
+	case keepProjectPreview:
+		if t.preview || (t.tabID == "" && r.preview != nil) || !r.tabs[index].isProjectPreview() ||
+			(t.editorState != nil && r.tabs[index].code != t.editorState) {
+			return "Select a Project preview tab"
+		}
+		return ""
 	case splitRight, splitDown, moveRight, moveDown:
 		if !t.preview && r.tabs[index].comparison != nil {
 			return "Branch comparison tabs stay in the main editor"
@@ -161,6 +185,7 @@ func (r *repoView) closeTabs(id commandID, target commandTarget) {
 			if entry.comparison != nil {
 				stopComparisonReads(entry.comparison)
 			}
+			entry.projectPreview = false
 			r.closed = append(r.closed, entry)
 			if r.split != nil && r.split.id == entry.id {
 				r.split = nil
@@ -231,6 +256,9 @@ func (a *Workspace) tabMenu(m *ui.Menu, entry tab, preview bool) {
 	m.Separator()
 	a.menuGroup(m, t, splitRight, moveRight, splitDown, moveDown)
 	m.Separator()
+	if entry.code != nil && entry.source == "project" {
+		a.menu(m, keepProjectPreview, t)
+	}
 	label := "Pin Tab"
 	if entry.pinned {
 		label = "Unpin Tab"

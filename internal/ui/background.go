@@ -148,7 +148,9 @@ func (a *Workspace) installBackgroundRepository(updated domain.Repository) {
 		r.stagedIndex = -1
 	}
 	if !reflect.DeepEqual(previous.Project, updated.Project) || !reflect.DeepEqual(previous.ProjectDirectories, updated.ProjectDirectories) {
+		previousCompact := r.projectTree.compact
 		r.projectTree = buildProjectTree(updated.Project, updated.ProjectDirectories...)
+		r.reconcileProjectCompaction(previousCompact)
 	}
 	s.Amend = s.Amend && previous.Head == updated.Head
 	s.Repository = updated

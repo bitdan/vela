@@ -37,6 +37,8 @@ type TabSnapshot struct {
 	Unified      bool   `json:",omitempty"`
 	Bookmarks    []int  `json:",omitempty"`
 	FileType     string `json:",omitempty"`
+
+	ProjectPreview bool `json:",omitempty"`
 }
 
 // EditorDraftSnapshot is unsaved user input, never a cached disk truth.

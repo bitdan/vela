@@ -27,6 +27,8 @@ type tab struct {
 	diffHunks                        diffHunkCount
 	file                             domain.File
 	pinned                           bool
+	projectPreview                   bool
+	projectPreviewVersion            uint64
 	document                         *editorDocument
 	comparison                       *branchComparisonDialog
 }
@@ -54,9 +56,12 @@ type repoView struct {
 	projectTree                                       projectTreeData
 	shelf                                             ui.ListState
 	projectIndex, shelfIndex                          int
-	projectReady, projectShowPaths                    bool
+	projectReady, projectShowPaths, projectCompact    bool
 	projectLocate                                     string
-	projectFocus                                      bool
+	projectNavigation                                 uint64
+	projectFocus, projectPointerDown                  bool
+	projectPointerDragged                             bool
+	projectPointerItem                                string
 	emptyEditorFocus                                  bool
 	projectScratch                                    int
 	shelfExpanded                                     map[int]bool
@@ -190,7 +195,7 @@ type Workspace struct {
 	projectReplaceWriting           string
 	ReplaceProjectFiles             func(context.Context, domain.Repository, application.ProjectReplaceInput, func(domain.Repository, application.ProjectReplaceResult, error, error))
 	InspectProjectPath              func(context.Context, domain.Repository, string, func(domain.ProjectPathSnapshot, error))
-	ManageProjectFiles              func(context.Context, domain.Repository, domain.ProjectFileOperation, func(domain.Repository, error, error))
+	ManageProjectFiles              func(context.Context, domain.Repository, domain.ProjectFileOperation, func(domain.Repository, string, error, error))
 	OpenProjectFolder               func(string, string, func(error))
 	shelfGroupDialog                *shelfGroupDialog
 	changelistDialog                *changelistDialog
@@ -254,6 +259,7 @@ func newRepoView(repo domain.Repository, layout application.Layout) repoView {
 	r.branchResultIndex = -1
 	r.detailsBranches.index = -1
 	r.projectIndex, r.shelfIndex = -1, -1
+	r.projectCompact = true
 	r.shelfExpanded = make(map[int]bool)
 	applyLogSettings(r, layout.VersionControl.Log)
 	r.logTopo = repo.Root != ""

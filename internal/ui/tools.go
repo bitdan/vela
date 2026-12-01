@@ -134,6 +134,7 @@ func projectFiles(repo domain.Repository) []domain.File {
 type projectTreeData struct {
 	children map[string][]string
 	byPath   map[string]domain.File
+	compact  compactProjectTree
 }
 
 func buildProjectTree(files []domain.File, directories ...string) projectTreeData {
@@ -182,16 +183,27 @@ func buildProjectTree(files []domain.File, directories ...string) projectTreeDat
 			}
 		})
 	}
-	return projectTreeData{children: children, byPath: byPath}
+	tree := projectTreeData{children: children, byPath: byPath}
+	tree.compact = tree.compactDirectories()
+	return tree
+}
+
+func (a *Workspace) projectTree() projectTreeData {
+	repo := a.Model.Active().Repository
+	if repo.Root == "" {
+		return buildProjectTree(projectFiles(repo))
+	}
+	return a.repo().projectTree
 }
 
 func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	r, repo := a.repo(), a.Model.Active().Repository
-	tree := r.projectTree
-	if repo.Root == "" {
-		tree = buildProjectTree(projectFiles(repo))
-	}
+	tree := a.projectTree()
 	children, byPath := tree.children, tree.byPath
+	var compact compactProjectTree
+	if r.projectCompact {
+		compact = tree.compact
+	}
 	canLocate := false
 	if entry := a.activeDocument(); entry != nil {
 		_, canLocate = byPath[entry.path]
@@ -204,7 +216,7 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	}
 	if r.projectLocate != "" {
 		r.project.Open.Add(".")
-		for folder := path.Dir(r.projectLocate); folder != "."; folder = path.Dir(folder) {
+		for folder := path.Dir(compact.row(r.projectLocate)); folder != "."; folder = path.Dir(folder) {
 			r.project.Open.Add(folder)
 		}
 	}
@@ -219,43 +231,61 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 		r.projectReady = true
 	}
 	r.project.List.Selected = &r.projectIndex
+	r.project.List.DragRows = a.projectDragRows(r, repo.Root)
 	folderPrefix(c, p, &r.project)
+	selectedItem := r.selectedProjectItem
 	selectedFile := func() (domain.File, bool) {
-		if r.projectIndex < 0 || r.projectIndex >= r.project.Rows() {
-			return domain.File{}, false
-		}
-		f, ok := byPath[r.project.Item(r.projectIndex)]
+		f, ok := byPath[selectedItem()]
 		return f, ok
 	}
-	list := ui.Outline(c, &r.project, []string{"."}, func(item string) []string { return children[item] }, func(item string) {
+	list := ui.Outline(c, &r.project, []string{"."}, func(item string) []string {
+		if projected := compact.children[item]; projected != nil {
+			return projected
+		}
+		return children[item]
+	}, func(item string) {
 		if file, ok := byPath[item]; ok {
 			label := path.Base(item)
 			if r.projectShowPaths {
 				label = item
 			}
-			ui.Row(c).Height(rowHeight).Grow(1).Gap(gap).AlignItems(ui.Center).
+			row := ui.Row(c).Height(rowHeight).Grow(1).Gap(gap).AlignItems(ui.Center).
 				ContextMenu(func(m *ui.Menu) { a.fileMenu(m, "project", file) }).Children(func() {
 				fileIcon(c, p, item, file.Status)
 				ui.Text(c, label).Label(item).Tooltip(item).SingleLine().Ellipsis("…").
 					TextColor(fileStatusColor(p, &a.Layout.VersionControl.Colors, file.Status))
 			})
+			if row.RowClicked() && !row.RowDoubleClicked() {
+				row.SetChanged().OnChange(func() { a.run(previewProjectFile, commandTarget{source: "project", file: file}) })
+			}
 		} else {
-			label, kind := path.Base(item), folderNode
+			label, kind := compact.label(item), folderNode
 			if item == "." {
 				label = repo.Name
 			}
-			if _, ok := byPath[path.Join(item, "go.mod")]; ok || item == "." {
+			if tree.isModule(item) {
 				kind = moduleNode
 			}
-			ui.Row(c).Height(rowHeight).Grow(1).Gap(gap).AlignItems(ui.Center).ContextMenu(func(m *ui.Menu) {
+			row := ui.Row(c).Height(rowHeight).Grow(1).Gap(gap).AlignItems(ui.Center).ContextMenu(func(m *ui.Menu) {
 				a.projectMenu(m, commandTarget{source: "project", file: domain.File{Path: item}}, true)
 			}).Children(func() {
 				folderIcon(c, p, kind)
+				if item == "." && repo.Root != "" {
+					ui.RichText(c,
+						ui.Span{Text: label, Weight: 700},
+						ui.Span{Text: "  " + repo.Root, Color: p.theme.TextMuted},
+					).Label("Project folder " + label).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(repo.Root)
+					return
+				}
 				name := ui.Text(c, label).Label("Project folder " + label).SingleLine().Ellipsis("…")
+				if compact.starts[item] != "" {
+					name.Tooltip(item)
+				}
 				if kind == moduleNode {
 					name.Bold()
 				}
 			})
+			a.projectDropFolder(row, p, item)
 		}
 	}).Grow(1).FillWidth().Label("Project tree").ContextMenu(func(m *ui.Menu) {
 		if file, ok := selectedFile(); ok {
@@ -264,6 +294,56 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 			a.projectMenu(m, commandTarget{source: "project", file: domain.File{Path: r.project.Item(r.projectIndex)}}, true)
 		}
 	})
+	openSelectedFile := func() {
+		if file, ok := selectedFile(); ok {
+			a.run(openCode, commandTarget{source: "project", file: file, focusEditor: true})
+		}
+	}
+	activateSelected := func() {
+		item := selectedItem()
+		if file, ok := byPath[item]; ok {
+			a.run(openCode, commandTarget{source: "project", file: file, focusEditor: true})
+		} else if item != "" {
+			a.run(toggleProjectFolder, commandTarget{source: "project", file: domain.File{Path: item}})
+		}
+	}
+	// MyGo submits a double-click on press, then focuses the list when the
+	// row handles release. Wait for release so the press can become a drag.
+	list.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
+			r.projectNavigation++
+			r.projectLocate = ""
+		}
+		switch {
+		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
+			r.projectPointerDown, r.projectPointerDragged, r.projectPointerItem = true, false, ""
+		case ev.Kind == ui.InputPointerUp && ev.Button == 0:
+			r.projectPointerDown = false
+			if ev.Canceled {
+				r.projectPointerItem = ""
+			}
+		case ev.Kind == ui.InputKeyDown:
+			r.projectPointerDown, r.projectPointerDragged, r.projectPointerItem = false, false, ""
+		}
+	}).OnSubmit(func() {
+		if r.projectPointerDragged {
+			return
+		}
+		if !r.projectPointerDown {
+			activateSelected()
+		} else {
+			r.projectPointerItem = selectedItem()
+		}
+	}).OnShortcut(0, ui.KeyF4, openSelectedFile)
+	if !r.projectPointerDown && r.projectPointerItem != "" {
+		list.SetChanged().OnChange(func() {
+			item := r.projectPointerItem
+			r.projectPointerItem = ""
+			if selectedItem() == item {
+				activateSelected()
+			}
+		})
+	}
 	if list.FocusWithin() {
 		a.markShortcutScope(application.KeymapList)
 	}
@@ -275,9 +355,10 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 		r.projectFocus = false
 	}
 	if r.projectLocate != "" {
+		item := compact.row(r.projectLocate)
 		for i := range r.project.Rows() {
-			if r.project.Item(i) == r.projectLocate {
-				r.projectIndex = i
+			if r.project.Item(i) == item {
+				r.project.List.Choose(i)
 				r.project.List.ScrollTo(i, ui.Center)
 				break
 			}
@@ -286,9 +367,6 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	}
 	if file, ok := selectedFile(); ok {
 		target := commandTarget{source: "project", file: file}
-		if list.Submitted() || r.project.List.Shortcut(c, 0, ui.KeyF4) {
-			a.run(openCode, target)
-		}
 		if r.project.List.Shortcut(c, ui.Shift, ui.KeyEnter) {
 			a.run(openRightSplit, target)
 		}
@@ -298,12 +376,15 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 	}
 	if r.projectIndex >= 0 && r.projectIndex < r.project.Rows() {
 		target := commandTarget{source: "project", file: domain.File{Path: r.project.Item(r.projectIndex)}}
+		list.OnShortcut(0, ui.KeyF5, func() { a.run(commandProjectCopyTo, target) }).
+			OnShortcut(0, ui.KeyF6, func() { a.run(commandProjectMoveTo, target) })
 		for _, binding := range []struct {
 			id   commandID
 			mods ui.Modifiers
 			key  ui.Key
 		}{
 			{cutProjectFile, ui.Ctrl, ui.KeyX}, {copyProjectFile, ui.Ctrl, ui.KeyC}, {pasteProjectFile, ui.Ctrl, ui.KeyV},
+			{copyProjectAbsolutePath, ui.Cmd | ui.Shift, ui.KeyC},
 			{renameFile, ui.Shift, ui.KeyF6}, {deleteFile, 0, ui.KeyDelete},
 		} {
 			if r.project.List.Shortcut(c, binding.mods, binding.key) {

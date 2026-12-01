@@ -121,6 +121,7 @@ var extraCommands = map[commandID]string{
 	previewDiff: "Show Diff", closePreview: "Close Diff Preview", compareLocal: "Compare with Local",
 	compareBefore: "Compare Before with Local", openRevision: "Open Repository Version",
 	copyPath: "Copy Path/Reference…", copyHash: "Copy Revision Number",
+	copyProjectAbsolutePath: "Absolute Path", copyProjectRelativePath: "Path From Repository Root", copyProjectFileName: "File Name",
 	goParent: "Go to Parent Commit", goChild: "Go to Child Commit",
 	toggleConsole: "Console", showLog: "Log", showSettings: "Settings",
 	refreshLog: "Refresh", openShelf: "Shelf", openProject: "Project", showCommit: "Commit",
@@ -178,7 +179,7 @@ func commandLabel(id commandID) string {
 
 var branchCompareMenuIcon, _ = mygo.NewMenuIconSVG(commitIcons[previewDiff], true)
 
-func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, label, reason string) {
+func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, label, reason string) *ui.MenuItem {
 	if reason == "" {
 		reason = a.disabledFor(id, target)
 	}
@@ -228,8 +229,14 @@ func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, la
 			item.Shortcut(ui.Cmd, ui.KeyX)
 		case copyProjectFile:
 			item.Shortcut(ui.Cmd, ui.KeyC)
+		case copyProjectAbsolutePath:
+			item.Shortcut(ui.Cmd|ui.Shift, ui.KeyC)
 		case pasteProjectFile:
 			item.Shortcut(ui.Cmd, ui.KeyV)
+		case commandProjectCopyTo:
+			item.Shortcut(0, ui.KeyF5)
+		case commandProjectMoveTo:
+			item.Shortcut(0, ui.KeyF6)
 		case findInProject:
 			item.Shortcut(ui.Cmd|ui.Shift, ui.KeyF)
 		case replaceInProject:
@@ -259,6 +266,7 @@ func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, la
 	if item.Chosen() {
 		a.pending = func() { a.run(id, target) }
 	}
+	return item
 }
 
 func (a *Workspace) menuGroup(m *ui.Menu, target commandTarget, ids ...commandID) {
@@ -337,14 +345,22 @@ func (a *Workspace) fileMenu(m *ui.Menu, source string, f domain.File) {
 func (a *Workspace) projectMenu(m *ui.Menu, t commandTarget, folder bool) {
 	m.Submenu("New", func(sub *ui.Menu) { a.menuGroup(sub, t, newProjectFile, newProjectDirectory) })
 	m.Separator()
-	a.menuGroup(m, t, cutProjectFile, copyProjectFile, copyPath, pasteProjectFile)
+	a.menuGroup(m, t, cutProjectFile, copyProjectFile)
+	m.Submenu(commandLabel(copyPath), func(sub *ui.Menu) {
+		a.menuGroup(sub, t, copyProjectAbsolutePath, copyProjectRelativePath, copyProjectFileName)
+	})
+	a.menu(m, pasteProjectFile, t)
 	m.Separator()
 	a.menuGroup(m, t, findInProject, replaceInProject)
 	m.Separator()
+	m.Submenu("Refactor", func(sub *ui.Menu) { a.projectTransferMenu(sub, t) })
 	a.menuGroup(m, t, renameFile, deleteFile)
 	m.Separator()
 	if !folder {
-		a.menuGroup(m, t, openCode, openRightSplit)
+		openTarget := t
+		openTarget.focusEditor = true
+		a.menu(m, openCode, openTarget)
+		a.menu(m, openRightSplit, t)
 	}
 	m.Submenu("Open In", func(sub *ui.Menu) { a.menuNamed(sub, openInExplorer, t, "File Explorer", "") })
 	a.historyMenu(m, t)

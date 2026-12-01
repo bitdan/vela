@@ -235,7 +235,7 @@ func (a *Workspace) reloadDecidedSource(s *sourceFileDecision) {
 			s.message = "Reload returned a different file; edits are kept"
 			return
 		}
-		s.buffer.Reset(file.New)
+		entry.resetCodeBuffer(file.New)
 		s.buffer.SetLanguage(editor.LanguageFor(file.Path))
 		update := func(entry *tab) {
 			if entry == nil || entry.code == nil || entry.code.Buffer != s.buffer {
