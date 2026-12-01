@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	native "github.com/egoist/mygo/ui"
@@ -32,7 +33,10 @@ func TestActivityBarSwitchesProjectAndCommit(t *testing.T) {
 			t.Fatalf("Project menu missing %q: %v", label, tt.Menu())
 		}
 	}
-	if err := tt.ChooseMenuItem("Copy Path/Reference…"); err != nil {
+	if err := tt.ChooseMenuItem("Copy Path/Reference…", "Absolute Path"); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("demo file should not have an absolute path: %v", err)
+	}
+	if err := tt.ChooseMenuItem("Copy Path/Reference…", "Path From Repository Root"); err != nil {
 		t.Fatal(err)
 	}
 	if tt.Clipboard() != "internal/ui/theme.go" {

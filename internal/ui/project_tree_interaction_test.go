@@ -172,7 +172,7 @@ func TestProjectTreeFolderContextMenu(t *testing.T) {
 	}
 	tt.CloseMenu()
 	tt.Key(0, native.KeyContextMenu)
-	if err := tt.ChooseMenuItem("Copy Path/Reference…"); err != nil {
+	if err := tt.ChooseMenuItem("Copy Path/Reference…", "Path From Repository Root"); err != nil {
 		t.Fatal(err)
 	}
 	if got := tt.Clipboard(); got != "src" {

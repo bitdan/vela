@@ -354,6 +354,7 @@ func (a *Workspace) projectPanel(c *ui.Context, p tokens) {
 			key  ui.Key
 		}{
 			{cutProjectFile, ui.Ctrl, ui.KeyX}, {copyProjectFile, ui.Ctrl, ui.KeyC}, {pasteProjectFile, ui.Ctrl, ui.KeyV},
+			{copyProjectAbsolutePath, ui.Cmd | ui.Shift, ui.KeyC},
 			{renameFile, ui.Shift, ui.KeyF6}, {deleteFile, 0, ui.KeyDelete},
 		} {
 			if r.project.List.Shortcut(c, binding.mods, binding.key) {

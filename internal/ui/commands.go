@@ -230,6 +230,9 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 		return a.shelfDisabled(id, target)
 	case previewProjectFile:
 		return a.projectPreviewDisabled(target)
+	case copyProjectAbsolutePath, copyProjectRelativePath, copyProjectFileName:
+		_, reason := projectPathText(id, target, repository)
+		return reason
 	case previewDiff, openDiff, openCode, compareLocal, compareBefore, openRevision, copyPath, openRightSplit, previewFileCommit, locateChange:
 		if target.file.Path == "" {
 			return "Select a file"
@@ -589,6 +592,9 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		a.run(showLog, commandTarget{})
 	case openRevision:
 		a.openCode("revision:"+target.source, target.file)
+	case copyProjectAbsolutePath, copyProjectRelativePath, copyProjectFileName:
+		value, _ := projectPathText(id, target, a.Model.Active().Repository)
+		a.queueClipboard(value, "")
 	case copyPath, copyHash:
 		value := target.file.Path
 		if id == copyHash {
