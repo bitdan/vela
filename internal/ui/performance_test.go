@@ -146,6 +146,69 @@ func BenchmarkUIPerformance(b *testing.B) {
 		}
 		benchmarkScreenshots(b, a, tester, "diff-open")
 	})
+	for _, scenario := range []struct {
+		name   string
+		reopen bool
+	}{
+		{name: "DiffTabOpen"},
+		{name: "DiffTabReopen", reopen: true},
+	} {
+		b.Run(scenario.name, func(b *testing.B) {
+			var a *Workspace
+			var tester *native.Tester
+			var opened time.Time
+			var ready time.Duration
+			finishComparison := func() {
+				if tester == nil {
+					return
+				}
+				entry := a.activeDocument()
+				if entry == nil || entry.diff == nil || entry.file != diff || a.repo().preview != nil {
+					b.Fatal("the command did not open the requested Diff tab")
+				}
+				for entry.diff.Comparing() || tester.HasText("Comparing…") {
+					if time.Since(opened) > 15*time.Second {
+						b.Fatal("Diff tab comparison did not complete")
+					}
+					if tester.FramePending() {
+						tester.Frame()
+					} else {
+						time.Sleep(time.Millisecond)
+					}
+				}
+				ready += time.Since(opened)
+				if count := len(entry.diff.Hunks()); count != 2_000 {
+					b.Fatalf("Diff tab rendered %d differences, want 2000", count)
+				}
+			}
+			for b.Loop() {
+				b.StopTimer()
+				finishComparison()
+				a = newWorkspace(false)
+				if scenario.reopen {
+					previous := diff
+					previous.Old, previous.New = "before\n", "after\n"
+					a.openDiff("working", previous)
+				}
+				a.ReadRepositoryFile = func(ctx context.Context, root, source string, file domain.File, done func(domain.File, error)) {
+					if root != repo.Root || source != "working" || file.Path != diff.Path {
+						b.Fatalf("unexpected Diff request: %s %s %s", root, source, file.Path)
+					}
+					done(diff, ctx.Err())
+				}
+				tester = newTester(a)
+				b.StartTimer()
+				opened = time.Now()
+				a.run(openDiff, commandTarget{source: "working", file: diff})
+				tester.Frame()
+			}
+			finishComparison()
+			b.ReportMetric(float64(ready.Nanoseconds())/float64(b.N), "ready-ns/op")
+			if !scenario.reopen {
+				benchmarkScreenshots(b, a, tester, "diff-tab-open")
+			}
+		})
+	}
 }
 
 func benchmarkUIFixture(b *testing.B) (domain.Repository, domain.File) {

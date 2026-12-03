@@ -68,6 +68,8 @@ func (a *Workspace) hunkDisabled(id commandID, target commandTarget) string {
 	repo := a.Model.Active().Repository
 	target = a.hunkTarget(target)
 	switch {
+	case a.visibleDiffComparing(target):
+		return diffComparingReason
 	case repo.Root == "" || a.ReadRepositoryPatch == nil || a.OperateRepository == nil:
 		return "Connect a local Git repository"
 	case repo.IndexVersion == "":

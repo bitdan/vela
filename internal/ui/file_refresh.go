@@ -111,6 +111,7 @@ func (a *Workspace) refreshOpenFileViews(root, path string) {
 					continue
 				}
 				view := &a.repos[i]
+				updatedDiffs := make(map[*editor.DiffState]bool)
 				update := func(entry *tab) {
 					if entry == nil || entry.source != source || entry.path != path {
 						return
@@ -149,22 +150,21 @@ func (a *Workspace) refreshOpenFileViews(root, path string) {
 							entry.code.SetScrollY(scroll)
 						}
 					} else if entry.diff != nil {
-						matched := false
-						for _, identity := range candidates {
-							if entry.diff.Old == identity.old && entry.diff.New == identity.next {
-								matched = true
-								break
+						// A moved split and its hidden tab share the same DiffState.
+						if !updatedDiffs[entry.diff] {
+							matched := false
+							for _, identity := range candidates {
+								if entry.diff.Old == identity.old && entry.diff.New == identity.next {
+									matched = true
+									break
+								}
 							}
-						}
-						if !matched {
-							return
-						}
-						old, next := strings.ReplaceAll(file.Old, "\r\n", "\n"), strings.ReplaceAll(file.New, "\r\n", "\n")
-						if entry.diff.Old.String() != old {
-							entry.diff.Old.Reset(old)
-						}
-						if entry.diff.New.String() != next {
-							entry.diff.New.Reset(next)
+							if !matched {
+								return
+							}
+							old, next := strings.ReplaceAll(file.Old, "\r\n", "\n"), strings.ReplaceAll(file.New, "\r\n", "\n")
+							entry.refreshDiffBuffers(old, next)
+							updatedDiffs[entry.diff] = true
 						}
 					} else {
 						return
