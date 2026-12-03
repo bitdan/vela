@@ -65,7 +65,7 @@ func (a *Workspace) SessionSnapshot() application.WorkspaceSnapshot {
 				saved.Cursor = tab.code.Cursor()
 				saved.ScrollY = tab.code.ScrollY()
 			} else {
-				saved.ScrollY = tab.diff.ScrollY()
+				saved.ScrollY = tab.diffScrollY()
 				saved.Unified = tab.diff.Layout == editor.DiffUnified
 			}
 			repo.Tabs = append(repo.Tabs, saved)
@@ -158,7 +158,7 @@ func (a *Workspace) RestoreSession(snapshot application.WorkspaceSnapshot) {
 				code.SetScrollY(max(0, entry.ScrollY))
 			} else {
 				a.openDiff(entry.Source, file)
-				r.tabs[r.active].diff.SetScrollY(max(0, entry.ScrollY))
+				r.tabs[r.active].diffView.pendingScroll = max(0, entry.ScrollY)
 				if entry.Unified {
 					r.tabs[r.active].diff.Layout = editor.DiffUnified
 				}

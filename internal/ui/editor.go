@@ -34,8 +34,10 @@ func (a *Workspace) openDiff(source string, f domain.File) {
 		if a.Model.Active().Repository.Root != "" && current.file != f {
 			entry := diffTab(source, f)
 			entry.pinned = current.pinned
-			entry.diff.SetScrollY(current.diff.ScrollY())
-			*current = entry
+			entry.diff.Layout = current.diff.Layout
+			entry.diff.SplitPercent = current.diff.SplitPercent
+			entry.diffView.pendingScroll = current.diffScrollY()
+			r.replaceDiffTab(current, entry)
 		}
 		return
 	}
@@ -61,7 +63,7 @@ func diffTab(source string, f domain.File) tab {
 	before.SetLanguage(lang)
 	after.SetLanguage(lang)
 	return tab{id: id, title: path.Base(f.Path), path: f.Path, source: source, context: context, file: f,
-		diff: &editor.DiffState{Old: before, New: after, Layout: editor.DiffSplit}}
+		diff: &editor.DiffState{Old: before, New: after, Layout: editor.DiffSplit}, diffView: &fileDiffViewState{}}
 }
 
 func (a *Workspace) openCode(source string, f domain.File) {
@@ -335,20 +337,14 @@ func (a *Workspace) editor(c *ui.Context, p tokens) {
 		})
 		divider(c, p)
 		if r.preview != nil {
-			entry := r.preview
-			controls := ui.Column(c.Key("preview-controls")).FillWidth().Shrink(0)
-			entry.diff.Font, entry.diff.TabSize = a.editorPreferences()
-			// DiffView registers the buffers with the window before the toolbar
-			// queries hunks, so MyGo can compare large buffers in the background.
-			editor.DiffView(c.Key("preview:"+entry.id), entry.diff).Grow(1).FillWidth()
-			controls.Children(func() { a.diffToolbar(c, p, entry) })
+			a.fileDiffView(c, p, r.preview, true)
 			return
 		}
 		if len(r.tabs) == 0 {
 			a.emptyEditor(c, p)
 			return
 		}
-		entry := r.tabs[r.active]
+		entry := &r.tabs[r.active]
 		if r.split == nil {
 			a.tabContent(c, p, entry)
 			return
@@ -368,7 +364,7 @@ func (a *Workspace) editor(c *ui.Context, p tokens) {
 					ui.Button(c, r.split.title).Label("Split tab").ContextMenu(func(m *ui.Menu) { a.tabMenu(m, *r.split, false) })
 					a.panelAction(c, closeSplit, "×")
 				})
-				a.tabContent(c, p, *r.split)
+				a.tabContent(c, p, r.split)
 			})
 		}
 		split := ui.SplitPercent
@@ -413,7 +409,7 @@ func (a *Workspace) emptyEditor(c *ui.Context, p tokens) {
 	})
 }
 
-func (a *Workspace) tabContent(c *ui.Context, p tokens, entry tab) {
+func (a *Workspace) tabContent(c *ui.Context, p tokens, entry *tab) {
 	if entry.comparison != nil {
 		if entry.comparison.isTreeComparison() {
 			a.treeComparisonView(c, p, entry.comparison)
@@ -424,6 +420,7 @@ func (a *Workspace) tabContent(c *ui.Context, p tokens, entry tab) {
 	}
 	heading(c, p, entry.path, entry.context)
 	if entry.code != nil {
+		entry := *entry
 		a.prepareEditorMetadata(&entry, p)
 		if !entry.code.ReadOnly && a.Model.Active().Repository.Root != "" {
 			ui.Row(c).FillWidth().Height(headerHeight).Padding(0, gap).Gap(gap).AlignItems(ui.Center).Children(func() {
@@ -469,7 +466,6 @@ func (a *Workspace) tabContent(c *ui.Context, p tokens, entry tab) {
 			a.run(previousBookmark, target)
 		}
 	} else {
-		entry.diff.Font, entry.diff.TabSize = a.editorPreferences()
 		if revision, right, ok := domain.ParseComparisonSource(entry.source); ok && right == "" {
 			oldPath := entry.file.OldPath
 			if oldPath == "" {
@@ -481,6 +477,6 @@ func (a *Workspace) tabContent(c *ui.Context, p tokens, entry tab) {
 			})
 			divider(c, p)
 		}
-		editor.DiffView(c.Key(entry.id), entry.diff).Grow(1).FillWidth()
+		a.fileDiffView(c, p, entry, false)
 	}
 }

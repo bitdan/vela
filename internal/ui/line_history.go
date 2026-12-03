@@ -31,6 +31,7 @@ type lineHistoryDialog struct {
 	list             ui.ListState
 	request          *readRequest
 	diff             *editor.DiffState
+	diffHunks        diffHunkCount
 }
 
 func isLineHistoryCommand(id commandID) bool {
@@ -237,8 +238,11 @@ func (a *Workspace) lineHistoryView(c *ui.Context, p tokens) {
 					a.panelAction(c, previousLineHistoryHunk, "‹")
 					a.panelAction(c, nextLineHistoryHunk, "›")
 				})
+				controls := ui.Column(c.Key("line-history-diff-controls")).FillWidth().Shrink(0)
 				s.diff.Font, s.diff.TabSize = a.editorPreferences()
 				editor.DiffView(c.Key("line-history-diff"), s.diff).Grow(1).FillWidth().Label("Line History Diff")
+				s.diffHunks.update(s.diff)
+				controls.Children(func() { comparisonToolbar(c, p, s.diff, s.diffHunks, nil) })
 			} else {
 				ui.Box(c).Grow(1)
 			}

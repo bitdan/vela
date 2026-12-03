@@ -78,7 +78,10 @@ func (a *Workspace) promotePreview() string {
 		r.active = len(r.tabs)
 		r.tabs = append(r.tabs, entry)
 	} else {
-		r.tabs[r.active].diff = entry.diff
+		current := &r.tabs[r.active]
+		promoted := *current
+		promoted.diff, promoted.diffView, promoted.file = entry.diff, entry.diffView, entry.file
+		r.replaceDiffTab(current, promoted)
 	}
 	return entry.id
 }

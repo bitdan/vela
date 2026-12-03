@@ -9,22 +9,45 @@ import (
 	"vela/internal/domain"
 )
 
+const diffComparingReason = "Wait for the Diff comparison to finish"
+
 type diffHunkCount struct {
 	old, next               *editor.Buffer
 	oldVersion, nextVersion uint64
 	count                   int
+	comparing               bool
 }
 
-func (cached *diffHunkCount) forDiff(diff *editor.DiffState) (count int, comparing bool) {
-	old, next := diff.Old, diff.New
-	oldVersion, nextVersion := old.Version(), next.Version()
-	if cached.old != old || cached.next != next || cached.oldVersion != oldVersion || cached.nextVersion != nextVersion {
-		if diff.Comparing() {
-			return 0, true
+func (cached *diffHunkCount) matches(diff *editor.DiffState) bool {
+	return cached.old == diff.Old && cached.next == diff.New &&
+		cached.oldVersion == diff.Old.Version() && cached.nextVersion == diff.New.Version()
+}
+
+// Read the model only after DiffView has registered the buffers with MyGo.
+func (cached *diffHunkCount) update(diff *editor.DiffState) {
+	if !cached.matches(diff) || cached.comparing {
+		old, next := diff.Old, diff.New
+		*cached = diffHunkCount{old: old, next: next, oldVersion: old.Version(), nextVersion: next.Version(), comparing: diff.Comparing()}
+		if !cached.comparing {
+			cached.count = len(diff.Hunks())
 		}
-		*cached = diffHunkCount{old: old, next: next, oldVersion: oldVersion, nextVersion: nextVersion, count: len(diff.Hunks())}
 	}
-	return cached.count, false
+}
+
+func (a *Workspace) visibleDiffComparing(target commandTarget) bool {
+	matches := func(entry *tab) bool {
+		return entry != nil && entry.diff != nil && entry.source == target.source && entry.path == target.file.Path &&
+			(!entry.diffView.hunks.matches(entry.diff) || entry.diffView.hunks.comparing)
+	}
+	r := a.repo()
+	if r.preview != nil {
+		return matches(r.preview)
+	}
+	active := a.activeDocument()
+	if active != nil && r.split != nil && r.splitMoved && active.id == r.split.id {
+		return matches(r.split)
+	}
+	return matches(active) || matches(r.split)
 }
 
 func (a *Workspace) previewTab(c *ui.Context, p tokens, entry tab) {
@@ -58,68 +81,83 @@ func (a *Workspace) previewFiles(source string) []domain.File {
 	return nil
 }
 
-func (a *Workspace) diffToolbar(c *ui.Context, p tokens, entry *tab) {
-	diff := entry.diff
-	real := a.Model.Active().Repository.Root != ""
-	files := a.previewFiles(entry.source)
-	index := slices.IndexFunc(files, func(file domain.File) bool { return file.Path == entry.path })
-	navigate := func(next int) {
-		file := files[next]
-		s := a.Model.Active()
-		if entry.source == "working" {
-			s.Working = file.Path
-		} else {
-			s.Staged = file.Path
-		}
-		a.repo().commitSource = entry.source
-		a.run(previewDiff, commandTarget{source: entry.source, file: file})
-		if !real {
-			a.repo().preview.diff.Layout = diff.Layout
-		}
+func diffToolbarButton(c *ui.Context, glyph, label, reason string, action func()) {
+	anchor := ui.Box(c.Key(label)).Size(24, 24)
+	if reason != "" {
+		// MyGo does not show tooltips anchored to disabled buttons.
+		anchor.Tooltip(reason)
 	}
-	ui.Row(c).Height(headerHeight).FillWidth().Padding(0, gap).Gap(2).AlignItems(ui.Center).Background(p.chrome).Children(func() {
-		button := func(glyph, label string, disabled bool, action func()) {
-			ui.ButtonBase(c.Key(label)).Size(24, 24).Center().Label(label).Tooltip(label).Disabled(disabled).
-				Children(func() { ui.Text(c, glyph) }).OnClick(action)
+	anchor.Children(func() {
+		button := ui.ButtonBase(c).Fill().Center().Label(label).Disabled(reason != "").
+			Children(func() { ui.Text(c, glyph) }).OnClick(action)
+		if reason == "" {
+			button.Tooltip(label)
+		} else {
+			button.Description(reason)
 		}
-		count, comparing := entry.diffHunks.forDiff(diff)
+	})
+}
+
+func comparisonToolbar(c *ui.Context, p tokens, diff *editor.DiffState, status diffHunkCount, actions func()) {
+	ui.Row(c).Height(headerHeight).FillWidth().Padding(0, gap).Gap(2).AlignItems(ui.Center).Background(p.chrome).Children(func() {
 		step := func(delta int) {
+			if status.comparing || !status.matches(diff) {
+				return
+			}
 			current, inside := diff.CurrentHunk()
 			if !inside && delta > 0 {
 				current--
 			}
-			diff.GoToHunk(max(0, min(current+delta, count-1)))
+			diff.GoToHunk(max(0, min(current+delta, status.count-1)))
 		}
-		button("↑", "Previous difference", count == 0, func() { step(-1) })
-		button("↓", "Next difference", count == 0, func() { step(1) })
-		button("✎", "Open source", false, func() { a.run(openCode, commandTarget{source: entry.source, file: entry.file}) })
-		if index >= 0 {
-			button("←", "Previous changed file", index == 0, func() { navigate(index - 1) })
-			ui.Text(c, fmt.Sprintf("%d/%d files", index+1, len(files))).FontSize(p.textSize(smallText))
-			button("→", "Next changed file", index == len(files)-1, func() { navigate(index + 1) })
+		reason := ""
+		message := fmt.Sprintf("%d differences", status.count)
+		if status.comparing {
+			reason = diffComparingReason
+			message = "Comparing…"
+		} else if status.count == 0 {
+			reason = "No differences"
 		}
-		button("＋", "Keep Diff in New Tab", false, func() { a.run(openDiff, commandTarget{source: entry.source, file: entry.file}) })
+		diffToolbarButton(c, "↑", "Previous difference", reason, func() { step(-1) })
+		diffToolbarButton(c, "↓", "Next difference", reason, func() { step(1) })
+		if actions != nil {
+			actions()
+		}
+		ui.Box(c).Grow(1)
+		ui.Text(c, message).FontSize(p.textSize(smallText))
+		if actions != nil {
+			button := func(glyph, label string, layout editor.DiffLayout) {
+				ui.ButtonBase(c.Key(label)).Size(24, 24).Center().Label(label).Tooltip(label).Disabled(diff.Layout == layout).
+					Children(func() { ui.Text(c, glyph) }).OnClick(func() { diff.Layout = layout })
+			}
+			button("◫", "Side-by-side Diff", editor.DiffSplit)
+			button("▤", "Unified Diff", editor.DiffUnified)
+		}
+	})
+	divider(c, p)
+}
+
+func (a *Workspace) fileDiffToolbar(c *ui.Context, p tokens, entry *tab, preview bool) {
+	real := a.Model.Active().Repository.Root != ""
+	comparisonToolbar(c, p, entry.diff, entry.diffView.hunks, func() {
+		target := commandTarget{source: entry.source, file: entry.file}
+		if preview {
+			a.previewDiffActions(c, p, entry, target, real)
+		}
 		if real && (entry.source == "working" || entry.source == "staged") {
-			target := commandTarget{source: entry.source, file: entry.file}
 			id := stageHunk
 			if entry.source == "staged" {
 				id = unstageHunk
 			}
-			button("±", commandLabel(id), a.disabledFor(id, target) != "", func() { a.run(id, target) })
+			diffToolbarButton(c, "±", commandLabel(id), a.disabledFor(id, target), func() { a.run(id, target) })
 			if entry.source == "working" {
-				button("↶", commandLabel(discardHunk), a.disabledFor(discardHunk, target) != "", func() { a.run(discardHunk, target) })
+				diffToolbarButton(c, "↶", commandLabel(discardHunk), a.disabledFor(discardHunk, target), func() { a.run(discardHunk, target) })
 			}
 		}
-		ui.Box(c).Grow(1)
-		message := "Comparing…"
-		if !comparing {
-			message = fmt.Sprintf("%d differences", count)
-		}
-		ui.Text(c, message).FontSize(p.textSize(smallText))
-		button("◫", "Side-by-side Diff", diff.Layout == editor.DiffSplit, func() { diff.Layout = editor.DiffSplit })
-		button("▤", "Unified Diff", diff.Layout == editor.DiffUnified, func() { diff.Layout = editor.DiffUnified })
 	})
-	divider(c, p)
+	if !preview {
+		return
+	}
 	ui.Row(c).FillWidth().Height(rowHeight).Padding(0, inset).Gap(gap).AlignItems(ui.Center).Children(func() {
 		old, next := "Before", "Current version"
 		if entry.source == "working" {
@@ -148,9 +186,42 @@ func (a *Workspace) diffToolbar(c *ui.Context, p tokens, entry *tab) {
 			}
 		}
 		ui.Text(c, old+"  ·  "+entry.path).Grow(1).SingleLine().Ellipsis("…").FontSize(p.textSize(smallText))
-		if diff.Layout == editor.DiffSplit {
+		if entry.diff.Layout == editor.DiffSplit {
 			ui.Text(c, next).Grow(1).FontSize(p.textSize(smallText))
 		}
 	})
 	divider(c, p)
+}
+
+func (a *Workspace) previewDiffActions(c *ui.Context, p tokens, entry *tab, target commandTarget, real bool) {
+	files := a.previewFiles(entry.source)
+	index := slices.IndexFunc(files, func(file domain.File) bool { return file.Path == entry.path })
+	navigate := func(next int) {
+		file := files[next]
+		s := a.Model.Active()
+		if entry.source == "working" {
+			s.Working = file.Path
+		} else {
+			s.Staged = file.Path
+		}
+		a.repo().commitSource = entry.source
+		a.run(previewDiff, commandTarget{source: entry.source, file: file})
+		if !real {
+			a.repo().preview.diff.Layout = entry.diff.Layout
+		}
+	}
+	diffToolbarButton(c, "✎", "Open source", "", func() { a.run(openCode, target) })
+	if index >= 0 {
+		previousReason, nextReason := "", ""
+		if index == 0 {
+			previousReason = "No previous changed file"
+		}
+		if index == len(files)-1 {
+			nextReason = "No next changed file"
+		}
+		diffToolbarButton(c, "←", "Previous changed file", previousReason, func() { navigate(index - 1) })
+		ui.Text(c, fmt.Sprintf("%d/%d files", index+1, len(files))).FontSize(p.textSize(smallText))
+		diffToolbarButton(c, "→", "Next changed file", nextReason, func() { navigate(index + 1) })
+	}
+	diffToolbarButton(c, "＋", "Keep Diff in New Tab", "", func() { a.run(openDiff, target) })
 }

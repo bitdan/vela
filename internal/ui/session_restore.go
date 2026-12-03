@@ -176,7 +176,7 @@ func (a *Workspace) restoreLoadedRepository() {
 					tab.code.Select(cursor, cursor)
 					tab.code.SetScrollY(max(0, entry.ScrollY))
 				} else {
-					tab.diff.SetScrollY(max(0, entry.ScrollY))
+					tab.diffView.pendingScroll = max(0, entry.ScrollY)
 					if entry.Unified {
 						tab.diff.Layout = editor.DiffUnified
 					}
