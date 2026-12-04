@@ -163,7 +163,14 @@ func (a *Workspace) statusBar(c *ui.Context, p tokens) {
 		if a.chord.first.Key != "" {
 			ui.Text(c, "Waiting for second key: "+a.chord.first.String()+" · Esc to cancel").Label("Shortcut chord waiting").FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted).Grow(1).SingleLine().Ellipsis("…")
 		} else {
-			ui.Text(c, a.status).FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted).Grow(1).SingleLine().Ellipsis("…")
+			status := a.annotationStatus()
+			if status == "" && a.inlineBlame.enabled {
+				status = a.inlineBlame.status
+			}
+			if status == "" {
+				status = a.status
+			}
+			ui.Text(c, status).FontSize(p.textSize(smallText)).TextColor(p.theme.TextMuted).Grow(1).SingleLine().Ellipsis("…")
 		}
 		if s.Repository.Rebase.Editing() && (a.Layout.HideCommit || r.toolPage != commandLabel(showCommit)) {
 			title := rebaseEditStopTitle(s.Repository.Rebase)

@@ -25,6 +25,14 @@ func stopRead(request **readRequest) {
 	}
 }
 
+func (a *Workspace) readFileSource(ctx context.Context, root, source string, file domain.File, done func(domain.File, error)) {
+	if a.ReadRepositoryFile == nil {
+		done(file, errors.New("file reader is unavailable"))
+		return
+	}
+	a.ReadRepositoryFile(ctx, root, source, file, done)
+}
+
 func (a *Workspace) chooseRepository() {
 	if a.pickingRepository {
 		return
@@ -44,6 +52,9 @@ func (a *Workspace) loadRepository(directory string, refresh bool) {
 	a.refPicker = nil
 	a.shelfGroupDialog = nil
 	a.clearInlineBlame()
+	a.stopAnnotationRead()
+	a.stopAnnotationHover()
+	a.closeLineCommitDetails()
 	a.closeIdleHunkDialog()
 	a.closeSquashPreview()
 	if s := a.repositoryOperation; s != nil {
@@ -178,8 +189,6 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 		source = "shelf:" + entry.ID
 	}
 	switch id {
-	case showBlame:
-		source = "blame:" + a.blameRevision(target)
 	case openCode, openRightSplit, previewProjectFile:
 		if id == openRightSplit && target.tabID != "" && a.repo().tabIndex(target.tabID) >= 0 {
 			a.splitTab(target.tabID, false, false)
@@ -270,8 +279,6 @@ func (a *Workspace) readFileForCommand(id commandID, target commandTarget) {
 			resolved.New = strings.ReplaceAll(resolved.New, "\r\n", "\n")
 		}
 		switch id {
-		case showBlame:
-			a.openCode(source, resolved)
 		case openCode:
 			if request.projectFileOpen != nil {
 				if _, present := a.projectTree().byPath[file.Path]; resolved.Path != file.Path || !present {

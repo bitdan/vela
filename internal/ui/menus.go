@@ -102,7 +102,6 @@ const (
 
 var extraCommands = map[commandID]string{
 	saveSourceFile: "Save Source File",
-	showBlame:      "Show Blame",
 	cancelGitTask:  "Cancel Git Task",
 	addRemote:      "Add Remote", editRemote: "Edit Remote", removeRemote: "Remove Remote",
 	renameRemote:      "Rename Remote",
@@ -184,6 +183,9 @@ func (a *Workspace) menuNamed(m *ui.Menu, id commandID, target commandTarget, la
 		reason = a.disabledFor(id, target)
 	}
 	item := m.Item(label).ID(string(id) + ":" + target.source + ":" + target.file.Path + ":" + strconv.Itoa(target.index)).Disabled(reason != "").Tooltip(reason)
+	if reason != "" && id == showBlame {
+		item.Subtitle(reason)
+	}
 	if id == compareBranches && branchCompareMenuIcon != nil {
 		item.Icon(branchCompareMenuIcon)
 	}
@@ -278,7 +280,7 @@ func (a *Workspace) menuGroup(m *ui.Menu, target commandTarget, ids ...commandID
 func (a *Workspace) fileMenu(m *ui.Menu, source string, f domain.File) {
 	t := commandTarget{source: source, file: f}
 	if a.Model.Active().Repository.Root != "" {
-		a.menu(m, showBlame, t)
+		a.annotationToggleMenu(m, t)
 		if source == "working" {
 			a.menuGroup(m, t, stageHunk, discardHunk)
 		} else if source == "staged" {
@@ -395,7 +397,10 @@ func (a *Workspace) editorGitMenu(m *ui.Menu, t commandTarget) {
 	m.Separator()
 	a.menuGroup(m, t, previewDiff, compareRevision)
 	a.menu(m, compareBranch, t)
-	a.menuGroup(m, t, fileHistory, showBlame, toggleInlineBlame, inlineCommitDetails, historySelection)
+	a.menu(m, fileHistory, t)
+	a.annotationToggleMenu(m, t)
+	a.inlineBlameMenu(m, t)
+	a.menu(m, historySelection, t)
 	a.menuNamed(m, openRevision, t, "Show Current Revision", "")
 	a.menu(m, rollback, t)
 	m.Separator()

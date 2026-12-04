@@ -9,6 +9,8 @@ import (
 
 func (a *Workspace) beginRepositoryWrite(root, message string, cancel context.CancelFunc) {
 	a.stopBackgroundTasks()
+	a.stopAnnotationRead()
+	a.stopAnnotationHover()
 	a.closeProjectSearchDialog()
 	a.closeProjectFileDialog()
 	a.closeBranchComparisonDialog()

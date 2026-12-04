@@ -3,7 +3,9 @@ package gitcli
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"testing"
+	"time"
 )
 
 func TestBlameCommittedLinesAndRename(t *testing.T) {
@@ -12,7 +14,14 @@ func TestBlameCommittedLinesAndRename(t *testing.T) {
 	first := f.git("rev-parse", "HEAD")
 	f.write("文件 name.txt", "base\nsecond line\n")
 	f.git("add", ".")
-	f.git("-c", "user.name=Second Author", "commit", "-m", "second line")
+	authoredAt := time.Date(2021, time.January, 2, 3, 4, 5, 0, time.UTC)
+	committedAt := authoredAt.Add(3 * time.Hour)
+	commit := exec.CommandContext(t.Context(), "git", "-c", "user.name=Second Author", "commit", "-m", "second line")
+	commit.Dir = f.root
+	commit.Env = append(repositoryEnvironment(), "GIT_AUTHOR_DATE="+authoredAt.Format(time.RFC3339), "GIT_COMMITTER_DATE="+committedAt.Format(time.RFC3339))
+	if output, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("commit fixture: %v: %s", err, output)
+	}
 	second := f.git("rev-parse", "HEAD")
 	path := "renamed 中文 file.txt"
 	f.git("mv", "文件 name.txt", path)
@@ -24,6 +33,9 @@ func TestBlameCommittedLinesAndRename(t *testing.T) {
 	}
 	if len(doc.Lines) != 2 || doc.Lines[0].Commit != first || doc.Lines[0].Text != "base" || doc.Lines[1].Commit != second || doc.Lines[1].Author != "Second Author" || doc.Lines[1].Text != "second line" || doc.Lines[1].Line != 2 {
 		t.Fatalf("wrong attribution: %+v", doc)
+	}
+	if line := doc.Lines[1]; !line.AuthoredAt.Equal(authoredAt) || !line.CommittedAt.Equal(committedAt) {
+		t.Fatalf("wrong blame times: authored %v, committed %v", line.AuthoredAt, line.CommittedAt)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

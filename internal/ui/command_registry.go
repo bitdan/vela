@@ -75,6 +75,7 @@ type commandTarget struct {
 	branchPair        branchPair
 	file              domain.File
 	editorState       *editor.State
+	annotation        *editorAnnotation
 	focusEditor       bool
 	projectFileOpen   *projectFileNavigation
 
@@ -85,7 +86,8 @@ var commands = map[commandID]string{
 	previewProjectFile: "Preview Project File", keepProjectPreview: "Keep Tab Open",
 	commandProjectCopyTo: "Copy…", commandProjectMoveTo: "Move…",
 	newShelfGroup: "New Shelf Group…", renameShelfGroup: "Rename Shelf Group…", deleteShelfGroup: "Delete Shelf Group…", moveShelfGroup: "Move Shelf to Group", filterShelfGroup: "Filter Shelf Group", applyShelfGroup: "Apply Shelf Group", cancelShelfGroup: "Cancel Shelf Group",
-	toggleInlineBlame: "Inline Blame", inlineCommitDetails: "Line Commit Details", closeInlineDetails: "Close Line Commit Details",
+	showBlame: "Annotate with Git Blame", closeAnnotations: "Close Annotations", annotationDetails: "Show Annotation Commit Details",
+	toggleInlineBlame: "Show Git Blame Inline", inlineCommitDetails: "Line Commit Details", closeInlineDetails: "Close Line Commit Details",
 	closeLineHistory: "Close Line History", moreLineHistory: "Load More Line History", selectLineHistory: "Inspect Line History Commit", nextLineHistoryHunk: "Next Range Hunk", previousLineHistoryHunk: "Previous Range Hunk",
 	confirmHistoryRewrite: "Apply History Rewrite", cancelHistoryRewrite: "Cancel History Rewrite", refreshHistoryRewrite: "Preview History Rewrite",
 	squashCommit: "Squash Selected Commits…", confirmSquash: "Squash Commits", cancelSquash: "Cancel Squash", refreshSquash: "Preview Squash",

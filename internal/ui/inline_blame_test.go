@@ -3,11 +3,12 @@ package ui
 import (
 	"context"
 	"errors"
-	native "github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"strings"
 	"testing"
 	"time"
+
+	native "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"vela/internal/application"
 	"vela/internal/domain"
 )
@@ -16,6 +17,7 @@ func inlineFixture(t *testing.T) *Workspace {
 	a := New(application.New(), application.DefaultLayout())
 	r := sessionRepository(t.TempDir())
 	r.Head = strings.Repeat("a", 40)
+	r.Project = append(r.Project, domain.File{Path: "中文 file.txt"}, domain.File{Path: "split.txt"})
 	a.Model.Switch(a.installRepository(r))
 	a.SaveRepositoryFile = func(context.Context, domain.Repository, domain.File, string, func(domain.Repository, domain.File, error, error)) {
 	}
@@ -41,9 +43,12 @@ func TestInlineBlameCurrentLineAndDetails(t *testing.T) {
 				done(domain.CommitLogPage{Commits: []domain.Commit{{Hash: s.Tips[0], Author: "Bob", Body: "full message", Subject: "second commit"}}}, nil)
 			}
 			tt := native.NewTester(a.View, 1440, 900)
-			if err := tt.Click("Inline Blame"); err != nil {
+			if err := tt.Click("Source editor"); err != nil {
 				t.Fatal(err)
 			}
+			tt.Key(native.Ctrl, native.KeyHome)
+			tt.Key(0, native.KeyContextMenu)
+			chooseAnnotateItem(t, tt, "Git", commandLabel(toggleInlineBlame))
 			if a.inlineBlame.line.Author != "Alice" {
 				t.Fatalf("missing first attribution: %+v", a.inlineBlame)
 			}
@@ -59,20 +64,23 @@ func TestInlineBlameCurrentLineAndDetails(t *testing.T) {
 				t.Fatalf("cursor move: pos=%+v line=%+v reads=%d", code.CursorPos(), a.inlineBlame.line, reads)
 			}
 			exportSessionScreenshot(t, tt, "inline-blame-"+theme)
-			if err := tt.Click("Inline Blame Commit Details"); err != nil {
-				t.Fatal(err)
-			}
+			tt.Key(0, native.KeyContextMenu)
+			chooseAnnotateItem(t, tt, "Git", commandLabel(inlineCommitDetails))
 			tt.Frame()
-			if a.inlineBlame.details == nil || a.inlineBlame.details.Body != "full message" {
+			if details := a.lineCommitDetails; details == nil || details.commit == nil || details.commit.Body != "full message" {
 				t.Fatal("missing fixed commit details")
 			}
 			exportSessionScreenshot(t, tt, "inline-blame-details-"+theme)
-			a.run(closeInlineDetails, commandTarget{})
-			a.run(toggleInlineBlame, commandTarget{})
+			if err := tt.Click("Close Line Commit Details"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.RightClick("Source editor"); err != nil {
+				t.Fatal(err)
+			}
+			chooseAnnotateItem(t, tt, "Git", commandLabel(toggleInlineBlame))
 			if a.inlineBlame.enabled {
 				t.Fatal("toggle off failed")
 			}
-			_ = code
 		})
 	}
 }
@@ -153,7 +161,7 @@ func TestInlineBlameEmptyErrorSplitAndLateUndo(t *testing.T) {
 	a.focusedEditor = split.code
 	a.tickInlineBlame()
 	finish(domain.BlameDocument{}, errors.New("missing"))
-	if a.inlineBlame.line.Commit != "" || !strings.Contains(a.inlineBlame.status, "missing") {
+	if a.inlineBlame.line.Commit != "" || a.inlineBlame.status != "Could not load inline Git blame" {
 		t.Fatal("split error retained previous attribution")
 	}
 	a.StopEditorActivity()

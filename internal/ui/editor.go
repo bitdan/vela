@@ -4,7 +4,6 @@ import (
 	"maps"
 	"path"
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -108,9 +107,6 @@ func (a *Workspace) openCodeTab(source string, f domain.File, preview bool) {
 			cursor, scroll := current.code.Cursor(), current.code.ScrollY()
 			current.resetCodeBuffer(f.New)
 			buffer.SetLanguage(editor.LanguageFor(f.Path))
-			if strings.HasPrefix(source, "blame:") {
-				buffer.SetLanguage(nil)
-			}
 			current.code.ReadOnly = a.sourceReadOnly(source, f)
 			cursor = min(cursor, len(f.New))
 			current.code.Select(cursor, cursor)
@@ -130,16 +126,9 @@ func (a *Workspace) openCodeTab(source string, f domain.File, preview bool) {
 	}
 	buffer := editor.NewBuffer(f.New)
 	buffer.SetLanguage(editor.LanguageFor(f.Path))
-	if strings.HasPrefix(source, "blame:") {
-		buffer.SetLanguage(nil)
-	}
 	entry := tab{id: id, title: path.Base(f.Path), path: f.Path, source: source, context: "Editor · " + source, file: f,
 		document: &editorDocument{},
 		code:     &editor.State{Buffer: buffer, ReadOnly: a.sourceReadOnly(source, f)}}
-	if strings.HasPrefix(source, "blame:") {
-		entry.title = "Blame · " + path.Base(f.Path)
-		entry.context = "Blame · " + strings.TrimPrefix(source, "blame:")
-	}
 	a.recoverPendingEditorDraft(&entry)
 	if preview && !entry.pinned && !entry.modified() {
 		entry.projectPreview = true
@@ -422,17 +411,15 @@ func (a *Workspace) tabContent(c *ui.Context, p tokens, entry *tab) {
 	if entry.code != nil {
 		entry := *entry
 		a.prepareEditorMetadata(&entry, p)
-		if !entry.code.ReadOnly && a.Model.Active().Repository.Root != "" {
-			ui.Row(c).FillWidth().Height(headerHeight).Padding(0, gap).Gap(gap).AlignItems(ui.Center).Children(func() {
-				reason := a.disabledFor(saveSourceFile, commandTarget{tabID: entry.id})
-				ui.Button(c, "Save").Label("Save Source File").Height(controlHeight).Disabled(reason != "").Tooltip(reason).OnClick(func() { a.run(saveSourceFile, commandTarget{tabID: entry.id}) })
-				ui.Text(c, "Ctrl+S").TextColor(p.theme.TextMuted).FontSize(p.textSize(smallText))
-				a.inlineBlameControls(c, p)
-			})
-		}
 		entry.code.Font, entry.code.TabSize = a.editorPreferences()
+		target := annotationTarget(&entry)
 		entry.code.ContextMenu = func(m *ui.Menu) {
-			target := commandTarget{tabID: entry.id, editorState: entry.code}
+			if a.annotationState(&entry) != nil {
+				a.menu(m, closeAnnotations, target)
+			} else {
+				a.menu(m, showBlame, target)
+			}
+			m.Separator()
 			a.editorBookmarkMenu(m, target)
 			a.menu(m, fileType, target)
 			m.Separator()
@@ -441,10 +428,10 @@ func (a *Workspace) tabContent(c *ui.Context, p tokens, entry *tab) {
 				a.menu(m, reloadProjectFile, commandTarget{tabID: entry.id})
 			}
 			m.Submenu("Git", func(g *ui.Menu) {
-				a.editorGitMenu(g, commandTarget{tabID: entry.id, editorState: entry.code, source: entry.source, file: entry.file})
+				a.editorGitMenu(g, target)
 			})
 		}
-		view := editor.View(c.Key(entry.id), entry.code).Label("Source editor").Grow(1).FillWidth()
+		view := annotateEditor(c, p, entry.id, entry.code, a.annotationGutter(&entry))
 		if a.searchFocus == entry.code {
 			view.Focus()
 			a.searchFocus = nil
@@ -455,7 +442,6 @@ func (a *Workspace) tabContent(c *ui.Context, p tokens, entry *tab) {
 		if view.Shortcut(ui.Cmd, ui.KeyS) {
 			a.run(saveSourceFile, commandTarget{tabID: entry.id})
 		}
-		target := commandTarget{tabID: entry.id, editorState: entry.code}
 		if view.Shortcut(0, ui.KeyF11) {
 			a.run(toggleBookmark, target)
 		}

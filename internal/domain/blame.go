@@ -13,4 +13,5 @@ type BlameLine struct {
 	Commit, Author, Summary, Text string
 	OriginalLine, Line            int
 	AuthoredAt                    time.Time
+	CommittedAt                   time.Time
 }
