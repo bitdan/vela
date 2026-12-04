@@ -27,7 +27,7 @@ func (a *Workspace) hasUnsavedRealFiles() bool {
 }
 
 func (a *Workspace) sourceReadOnly(source string, file domain.File) bool {
-	if strings.HasPrefix(source, "revision:") || strings.HasPrefix(source, "blame:") {
+	if strings.HasPrefix(source, "revision:") {
 		return true
 	}
 	if a.Model.Active().Repository.Root == "" {

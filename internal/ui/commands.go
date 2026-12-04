@@ -164,17 +164,8 @@ func (a *Workspace) disabledFor(id commandID, target commandTarget) string {
 	if id == saveSourceFile {
 		return a.sourceSaveDisabled(target)
 	}
-	if id == showBlame {
-		if a.Model.Active().Repository.Root == "" || a.ReadRepositoryBlame == nil {
-			return "Open a local Git repository"
-		}
-		if target.file.Path == "" || a.blameRevision(target) == "" {
-			return "Select a committed file"
-		}
-		if target.file.Status == "?" {
-			return "Untracked files have no committed Blame"
-		}
-		return ""
+	if isAnnotationCommand(id) {
+		return a.annotationDisabled(id, target)
 	}
 	if id == cloneRepo {
 		if a.CloneRepository == nil {
@@ -285,6 +276,10 @@ func (a *Workspace) run(id commandID, target commandTarget) {
 		return
 	}
 	if a.disabledFor(id, target) != "" {
+		return
+	}
+	if isAnnotationCommand(id) {
+		a.runAnnotation(id, target)
 		return
 	}
 	if target.refOID != "" {

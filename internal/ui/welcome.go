@@ -83,6 +83,9 @@ func (a *Workspace) selectRepository(index int) {
 	a.refPicker = nil
 	a.shelfGroupDialog = nil
 	a.clearInlineBlame()
+	a.stopAnnotationRead()
+	a.stopAnnotationHover()
+	a.closeLineCommitDetails()
 	a.closeIdleHunkDialog()
 	a.closeSquashPreview()
 	if s := a.repositoryOperation; s != nil {

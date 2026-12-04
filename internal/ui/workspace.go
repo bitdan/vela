@@ -158,6 +158,9 @@ type Workspace struct {
 	viewShortcutScope               application.KeymapScope
 	chord                           shortcutChordState
 	inlineBlame                     inlineBlameState
+	lineCommitDetails               *lineCommitDetails
+	annotationRead                  *editorAnnotation
+	annotationHover                 *annotationHoverRead
 	WatchEditorActivity             func(context.Context, func())
 	confirmExit, exitApproved       bool
 	exitDiscardDrafts               bool
@@ -213,6 +216,8 @@ type Workspace struct {
 	ReadRepositoryLogFilters        func(context.Context, string, domain.CommitLogSnapshot, func(domain.CommitLogFilterData, error))
 	ReadRepositoryFile              func(context.Context, string, string, domain.File, func(domain.File, error))
 	ReadRepositoryBlame             func(context.Context, string, string, string, func(domain.BlameDocument, error))
+	ReadEditorAnnotations           func(context.Context, application.EditorAnnotationQuery, func(application.EditorAnnotations, error))
+	ReadAnnotationCommit            func(context.Context, string, string, func(domain.Commit, error))
 	ReadRepositoryPatch             func(context.Context, domain.Repository, string, string, func(domain.PatchDocument, error))
 	ReadRepositoryFileHistory       func(context.Context, string, string, string, int, int, func(domain.FileHistoryPage, error))
 	ReadRepositoryChangesPatch      func(context.Context, domain.Repository, string, []domain.File, func(domain.PatchExport, error))
@@ -407,8 +412,8 @@ func (a *Workspace) View(c *ui.Context) {
 	if a.interactiveRebase != nil {
 		a.interactiveRebaseView(c, p)
 	}
-	if a.inlineBlame.detailsOpen {
-		a.inlineDetailsView(c, p)
+	if a.lineCommitDetails != nil {
+		a.lineCommitDetailsView(c, p)
 	}
 	if a.lineHistory != nil {
 		a.lineHistoryView(c, p)

@@ -79,8 +79,6 @@ func (a *Workspace) runRepositoryCommand(id commandID, target commandTarget) boo
 	switch id {
 	case copyPatch, createPatch:
 		a.requestPatchExport(id, target)
-	case showBlame:
-		a.readFileForCommand(id, target)
 	case fileHistory:
 		a.openFileHistory(target)
 	case showBisectCandidate:

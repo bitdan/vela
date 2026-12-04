@@ -266,6 +266,22 @@ func run(layoutPath string) error {
 				mygo.RunOnMain(func() { done(doc, err); window.Invalidate() })
 			}()
 		}
+		workspace.ReadEditorAnnotations = func(ctx context.Context, query application.EditorAnnotationQuery, done func(application.EditorAnnotations, error)) {
+			go func() {
+				result, err := application.ReadEditorAnnotations(ctx, query, blameReader.ReadBlame)
+				mygo.RunOnMain(func() { done(result, err); window.Invalidate() })
+			}()
+		}
+		workspace.ReadAnnotationCommit = func(ctx context.Context, root, oid string, done func(domain.Commit, error)) {
+			go func() {
+				page, err := logReader.ReadCommitLog(ctx, root, domain.CommitLogSnapshot{Tips: []string{oid}}, 0, 1)
+				var commit domain.Commit
+				if err == nil && len(page.Commits) == 1 && page.Commits[0].Hash == oid {
+					commit = page.Commits[0]
+				}
+				mygo.RunOnMain(func() { done(commit, err); window.Invalidate() })
+			}()
+		}
 		workspace.ReadRepositoryPatch = func(ctx context.Context, repo domain.Repository, source, path string, done func(domain.PatchDocument, error)) {
 			go func() {
 				doc, err := patchReader.ReadPatch(ctx, repo, source, path)

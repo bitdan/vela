@@ -79,6 +79,12 @@ func parseBlame(output string) ([]domain.BlameLine, error) {
 				}
 				entry.AuthoredAt = time.Unix(epoch, 0).UTC()
 				hasTime = true
+			case "committer-time":
+				epoch, err := strconv.ParseInt(value, 10, 64)
+				if err != nil {
+					return nil, errors.New("invalid blame committer time")
+				}
+				entry.CommittedAt = time.Unix(epoch, 0).UTC()
 			case "summary":
 				entry.Summary = value
 			}

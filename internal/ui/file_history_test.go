@@ -81,13 +81,46 @@ func TestHistoryVersionOutsideLoadedLogSupportsBlame(t *testing.T) {
 	a.Model.Switch(a.installRepository(repo))
 	oid := strings.Repeat("c", 40)
 	var revision string
-	a.ReadRepositoryBlame = func(ctx context.Context, root, r, path string, done func(domain.BlameDocument, error)) {
-		revision = r
-		done(domain.BlameDocument{Path: path, Revision: r}, nil)
+	a.ReadEditorAnnotations = func(_ context.Context, q application.EditorAnnotationQuery, done func(application.EditorAnnotations, error)) {
+		revision = q.Revision
+		done(application.EditorAnnotations{}, nil)
 	}
-	a.run(showBlame, commandTarget{source: "revision:" + oid, file: domain.File{Path: "old.txt"}})
-	if revision != oid {
+	file := domain.File{Path: "old.txt", New: "history\n"}
+	a.openCode("revision:"+oid, file)
+	tt := native.NewTester(a.View, 1440, 900)
+	if err := tt.RightClick("Source editor"); err != nil {
+		t.Fatal(err)
+	}
+	chooseAnnotateItem(t, tt, "Git", annotateCommand)
+	if revision != oid || len(a.repo().tabs) != 1 || a.activeDocument().source != "revision:"+oid || !a.activeDocument().code.ReadOnly {
 		t.Fatal("historical Blame unnecessarily requires OID in loaded global log")
+	}
+}
+
+func TestLegacyBlameSessionRestoresSourceVersion(t *testing.T) {
+	layout := application.DefaultLayout()
+	a := New(application.New(), layout)
+	repo := sessionRepository(t.TempDir())
+	oid := strings.Repeat("c", 40)
+	file := domain.File{Path: "old.txt", New: "older contents\n"}
+	a.RestoreSession(application.WorkspaceSnapshot{
+		ActiveRoot: repo.Root,
+		Repositories: []application.RepositorySnapshot{{
+			Root: repo.Root, Name: repo.Name,
+			Tabs: []application.TabSnapshot{{Source: "blame:" + oid, Path: file.Path, Code: true}},
+		}},
+	})
+	a.ReadRepository = func(_ context.Context, _ string, done func(domain.Repository, error)) { done(repo, nil) }
+	a.ReadRepositoryFile = func(_ context.Context, _, source string, f domain.File, done func(domain.File, error)) {
+		if source != "revision:"+oid || f.Path != file.Path {
+			t.Fatalf("legacy annotation restore read %q from %q", f.Path, source)
+		}
+		done(file, nil)
+	}
+	a.StartSessionRestore()
+	entry := a.activeDocument()
+	if entry == nil || entry.source != "revision:"+oid || entry.code == nil || !entry.code.ReadOnly || entry.code.Buffer.String() != file.New {
+		t.Fatal("legacy Blame tab did not restore as its read-only source version")
 	}
 }
 
@@ -121,7 +154,7 @@ func TestDeletedFileHistoryOpensDiffAndKeepsGlobalLog(t *testing.T) {
 	tt.Key(0, native.KeyEnter)
 	tt.Frame()
 	if source != oid || a.repo().preview == nil || a.repo().preview.file.Old != "deleted content" || len(a.Model.Active().Repository.History) != len(repo.History) {
-		t.Fatalf("deleted history diff failed/global log changed: source=%q preview=%t history=%d",source,a.repo().preview!=nil,len(a.Model.Active().Repository.History))
+		t.Fatalf("deleted history diff failed/global log changed: source=%q preview=%t history=%d", source, a.repo().preview != nil, len(a.Model.Active().Repository.History))
 	}
 }
 

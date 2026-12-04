@@ -11,6 +11,23 @@ import (
 )
 
 func connectReadTasks(a *ui.Workspace, invalidate func()) {
+	if original := a.ReadEditorAnnotations; original != nil {
+		a.ReadEditorAnnotations = func(ctx context.Context, q application.EditorAnnotationQuery, done func(application.EditorAnnotations, error)) {
+			ctx, finish, err := trackTask(a, invalidate, ctx, q.Root, "Annotate with Git Blame · "+q.Path, "", 30*time.Second, nil)
+			if err != nil {
+				done(application.EditorAnnotations{}, err)
+				return
+			}
+			original(ctx, q, func(result application.EditorAnnotations, err error) {
+				if err == nil {
+					err = ctx.Err()
+				}
+				finish(err, "")
+				done(result, err)
+			})
+		}
+	}
+
 	if original := a.ReadLineHistory; original != nil {
 		a.ReadLineHistory = func(ctx context.Context, repo domain.Repository, q domain.LineHistoryQuery, done func(domain.LineHistoryPage, error)) {
 			ctx, finish, err := trackTask(a, invalidate, ctx, repo.Root, "Read Line History", taskKey("LineHistory", q), time.Minute, nil)

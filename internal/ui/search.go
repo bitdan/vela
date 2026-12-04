@@ -116,7 +116,7 @@ func (a *Workspace) searchDocuments(recent bool) []searchDocument {
 	seen := make(map[string]bool)
 	r := a.repo()
 	addTab := func(entry tab) {
-		if entry.code == nil || strings.HasPrefix(entry.source, "revision:") || strings.HasPrefix(entry.source, "blame:") || seen[entry.path] {
+		if entry.code == nil || strings.HasPrefix(entry.source, "revision:") || seen[entry.path] {
 			return
 		}
 		file := entry.file
@@ -190,14 +190,14 @@ func (a *Workspace) searchResults(category searchCategory, query string) []searc
 		}
 	}
 	if category == searchActions || (category == searchAll && query != "") {
-		for _, id := range []commandID{reloadProjectFile, copyPatch, createPatch, stageHunk, unstageHunk, discardHunk, saveSourceFile, cloneRepo, cancelGitTask, newTag, renameBranch, deleteBranch, switchRepo, toggleCommit, toggleGit, toggleBranches, toggleDetails, restoreLayout, toggleTheme,
+		for _, id := range []commandID{showBlame, toggleInlineBlame, reloadProjectFile, copyPatch, createPatch, stageHunk, unstageHunk, discardHunk, saveSourceFile, cloneRepo, cancelGitTask, newTag, renameBranch, deleteBranch, switchRepo, toggleCommit, toggleGit, toggleBranches, toggleDetails, restoreLayout, toggleTheme,
 			closeTab, keepProjectPreview, openProject, openShelf, toggleConsole, showLog, refreshLog, showSettings, showCommitOptions, showLoading, showError, retryHistory,
 			goToFile, showRecentFiles, focusProject, manageRemotes, openLocalRepository, newBranch, fetch, pull, push, updateProject,
 			mergeBranch, rebaseBranch, cherryPick, revertCommit, continueMerge, abortMerge, splitRebaseCommit, continueRebase, skipRebase, abortRebase,
 			continueSequence, skipSequence, abortSequence, toggleBookmark, nextBookmark, previousBookmark, clearBookmarks, fileType, findInProject, replaceInProject, newChangelist, editChangelist, shelve} {
 			label := sequenceActionLabel(a.Model.Active().Repository, id)
 			target := commandTarget{}
-			if isEditorMetadataCommand(id) {
+			if isEditorMetadataCommand(id) || id == showBlame {
 				target.editorState = a.search.previousEditor
 			}
 			if match(label) && a.disabledFor(id, target) == "" {
@@ -248,7 +248,7 @@ func (a *Workspace) chooseSearchResult(result searchResult, split bool) {
 	a.search.open = false
 	if result.kind == searchActions {
 		target := commandTarget{}
-		if isEditorMetadataCommand(result.action) {
+		if isEditorMetadataCommand(result.action) || result.action == showBlame {
 			target.editorState = a.search.previousEditor
 		}
 		a.run(result.action, target)

@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -23,9 +22,10 @@ const (
 // editorDocument is shared by split views of the same source Buffer. Bookmarks
 // are line numbers, not semantic anchors; edits do not move them with text.
 type editorDocument struct {
-	draftBase *string
-	bookmarks []int
-	fileType  string
+	draftBase  *string
+	bookmarks  []int
+	fileType   string
+	annotation *editorAnnotation
 }
 
 type fileTypeDialog struct {
@@ -200,9 +200,7 @@ func applyEditorFileType(entry *tab) {
 	var language *editor.Language
 	switch entry.document.fileType {
 	case "":
-		if !strings.HasPrefix(entry.source, "blame:") {
-			language = editor.LanguageFor(entry.path)
-		}
+		language = editor.LanguageFor(entry.path)
 	case "Plain Text":
 	default:
 		language = editor.LanguageNamed(entry.document.fileType)

@@ -11,6 +11,8 @@ const (
 	graphWidth, graphStart, graphStep, graphStroke, graphDot = 46, 8, 13, 1.3, 3.2
 	smallText, normalText                                    = 12, 13
 	emptyEditorText                                          = 16
+	blameGutterWidth, blameGutterInset, blameAgeBands        = 146, 8, 5
+	blameGutterMaxPercent                                    = 55
 	logToolbarHeight, logActionSize, logToolbarGap           = 26, 22, 3
 	logSearchMinWidth, logFilterPopupWidth                   = 150, 250
 	logFilterValueWidth, logSearchContentInset               = 70, 1
@@ -55,6 +57,8 @@ type tokens struct {
 	settingsSelection             native.Color
 	settingsControlTrack          native.Color
 	settingsControlSelected       native.Color
+	annotationGutter              native.Color
+	annotationAges                [blameAgeBands]native.Color
 }
 
 func (p tokens) textSize(size float32) float32 {
@@ -80,6 +84,10 @@ func design(dark bool) tokens {
 		p.treeRepository, p.treeModule = native.Hex("#69AC83"), native.Hex("#87A8FF")
 		p.selectionLine, p.favorite = native.Hex("#888E9A"), native.Hex("#F2B84B")
 		p.branchSearchMatch = native.Hex("#665022")
+		p.annotationGutter = native.Hex("#24262c")
+		p.annotationAges = [blameAgeBands]native.Color{
+			native.Hex("#2a2d36"), native.Hex("#2c3340"), native.Hex("#2f3a4c"), native.Hex("#30405a"), native.Hex("#33486b"),
+		}
 	} else {
 		t.Text, t.TextMuted, t.Border = native.Hex("#242831"), native.Hex("#535d6d"), native.Hex("#d6dae1")
 		t.Surface, t.Accent = native.Hex("#ffffff"), native.Hex("#DCDEE2")
@@ -90,6 +98,10 @@ func design(dark bool) tokens {
 		p.treeRepository, p.treeModule = native.Hex("#82BA94"), native.Hex("#3568D4")
 		p.selectionLine, p.favorite = native.Hex("#A8AFBE"), native.Hex("#C48412")
 		p.branchSearchMatch = native.Hex("#FBE4A0")
+		p.annotationGutter = native.Hex("#f3f5f9")
+		p.annotationAges = [blameAgeBands]native.Color{
+			native.Hex("#e9edf6"), native.Hex("#e3eaf7"), native.Hex("#dce6f8"), native.Hex("#d4e2f9"), native.Hex("#cbdcf9"),
+		}
 	}
 	t.AccentText = t.Text
 	t.AccentHover, t.AccentPressed = t.SurfaceHover, t.SurfacePressed

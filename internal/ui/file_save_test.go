@@ -32,6 +32,11 @@ func TestSourceEditorSavePreservesNewerEditsAndRepository(t *testing.T) {
 				t.Fatal("regular source stayed read-only with writer connected")
 			}
 			tt := native.NewTester(a.View, 1440, 900)
+			for _, label := range []string{"Save Source File", "Ctrl+S", "Inline Blame", "Show Git Blame Inline", "Inline Blame Commit Details"} {
+				if _, visible := tt.Find(label); visible {
+					t.Fatalf("editor toolbar still shows %q", label)
+				}
+			}
 			if err := tt.Click("Source editor"); err != nil {
 				t.Fatal(err)
 			}
@@ -81,7 +86,13 @@ func TestSourceSaveMarksCleanAndKeepsHistoryReadOnly(t *testing.T) {
 	f := domain.File{Path: "edit.txt", New: "original", DiskVersion: "initial"}
 	a.openCode("project", f)
 	a.activeDocument().code.Buffer.Set("changed")
-	a.run(saveSourceFile, commandTarget{})
+	tt := native.NewTester(a.View, 1440, 900)
+	if err := tt.RightClick("Source editor"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Save Source File"); err != nil {
+		t.Fatal(err)
+	}
 	if a.activeDocument().code.Buffer.Modified() {
 		t.Fatal("successful unchanged buffer not marked saved")
 	}

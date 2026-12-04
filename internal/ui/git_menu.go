@@ -54,9 +54,13 @@ func (a *Workspace) mainGitMenu(m *ui.Menu) {
 		a.menuGroup(sub, target, rollback, shelve, openShelf)
 	})
 	m.Submenu("Current File", func(sub *ui.Menu) {
-		if entry := a.activeDocument(); entry != nil {
-			target := commandTarget{file: entry.file, source: entry.source}
-			a.menuGroup(sub, target, previewDiff, openDiff, fileHistory, showBlame, copyPath)
+		if entry := a.annotationEntry(commandTarget{}); entry != nil {
+			target := annotationTarget(entry)
+			a.menuGroup(sub, target, previewDiff, openDiff, fileHistory, copyPath)
+			a.annotationToggleMenu(sub, target)
+			a.inlineBlameMenu(sub, target)
+		} else if entry := a.activeDocument(); entry != nil {
+			a.menuGroup(sub, commandTarget{file: entry.file, source: entry.source}, previewDiff, openDiff, fileHistory, copyPath)
 		} else {
 			sub.Item("Open a file to see its Git actions").Disabled(true)
 		}

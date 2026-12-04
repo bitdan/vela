@@ -85,6 +85,18 @@ func (a *Workspace) restoreLoadedRepository() {
 	r := a.repo()
 	r.pendingTabs = append([]application.TabSnapshot(nil), saved.Tabs...)
 	r.pendingActiveTab = saved.ActiveTab
+	for i := range r.pendingTabs {
+		entry := &r.pendingTabs[i]
+		revision, legacy := strings.CutPrefix(entry.Source, "blame:")
+		if !legacy || !entry.Code || !fixedObjectID(revision) {
+			continue
+		}
+		if r.pendingActiveTab == "code:"+entry.Source+":"+entry.Path {
+			r.pendingActiveTab = "code:revision:" + revision + ":" + entry.Path
+		}
+		entry.Source = "revision:" + revision
+		entry.Cursor, entry.ScrollY, entry.Bookmarks = 0, 0, nil
+	}
 	if len(r.pendingTabs) == 0 {
 		return
 	}
@@ -118,19 +130,12 @@ func (a *Workspace) restoreLoadedRepository() {
 			return
 		}
 		lookup := entry.Source
-		var file domain.File
-		var ok bool
-		if strings.HasPrefix(lookup, "blame:") {
-			file, ok = matchFile(a.Model.Active().Repository.Project, entry.Path)
-		}
 		if kind, revision, ok := strings.Cut(lookup, ":"); ok && (kind == "local" || kind == "before") {
 			lookup = revision
 		}
-		if !ok {
-			file, ok = findFile(a.Model.Active().Repository, strings.TrimPrefix(lookup, "blame:"), entry.Path)
-		}
+		file, ok := findFile(a.Model.Active().Repository, lookup, entry.Path)
 		_, _, comparison := domain.ParseComparisonSource(lookup)
-		if !ok && (fixedObjectID(strings.TrimPrefix(strings.TrimPrefix(lookup, "revision:"), "blame:")) || comparison) {
+		if !ok && (fixedObjectID(strings.TrimPrefix(lookup, "revision:")) || comparison) {
 			file = domain.File{Path: entry.Path, Status: entry.ChangeKind, OldPath: entry.OldPath}
 			ok = true
 		}
@@ -194,6 +199,9 @@ func (a *Workspace) restoreLoadedRepository() {
 // the pending active identity.
 func (a *Workspace) cancelSessionNavigation() {
 	stopRead(&a.sessionRestore)
+	a.stopAnnotationRead()
+	a.stopAnnotationHover()
+	a.closeLineCommitDetails()
 	a.repo().pendingActiveTab = ""
 	a.cancelProjectTreePreview()
 	if request := a.repositoryFileRead; request != nil && request.projectFileOpen != nil {
