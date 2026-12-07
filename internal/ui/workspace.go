@@ -29,6 +29,7 @@ type tab struct {
 	pinned                           bool
 	projectPreview                   bool
 	projectPreviewVersion            uint64
+	markdownRendered                 bool
 	document                         *editorDocument
 	comparison                       *branchComparisonDialog
 }

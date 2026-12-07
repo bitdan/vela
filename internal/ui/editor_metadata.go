@@ -22,10 +22,12 @@ const (
 // editorDocument is shared by split views of the same source Buffer. Bookmarks
 // are line numbers, not semantic anchors; edits do not move them with text.
 type editorDocument struct {
-	draftBase  *string
-	bookmarks  []int
-	fileType   string
-	annotation *editorAnnotation
+	draftBase      *string
+	bookmarks      []int
+	fileType       string
+	annotation     *editorAnnotation
+	markdownSource bool
+	markdown       markdownEditorProjection
 }
 
 type fileTypeDialog struct {
@@ -39,7 +41,7 @@ type fileTypeDialog struct {
 
 func isEditorMetadataCommand(id commandID) bool {
 	switch id {
-	case toggleBookmark, nextBookmark, previousBookmark, clearBookmarks, goBookmark, fileType, applyFileType, cancelFileType:
+	case toggleBookmark, nextBookmark, previousBookmark, clearBookmarks, goBookmark, fileType, applyFileType, cancelFileType, toggleMarkdownPreview:
 		return true
 	}
 	return false
@@ -107,6 +109,9 @@ func (a *Workspace) editorMetadataDisabled(id commandID, target commandTarget) s
 	if entry == nil {
 		return "Select a source editor"
 	}
+	if id == toggleMarkdownPreview {
+		return markdownPreviewDisabled(entry)
+	}
 	lines := normalizeBookmarks(entry.document.bookmarks, entry.code.Buffer.LineCount())
 	if (id == nextBookmark || id == previousBookmark || id == clearBookmarks) && len(lines) == 0 {
 		return "This document has no bookmarks"
@@ -138,6 +143,11 @@ func (a *Workspace) runEditorMetadata(id commandID, target commandTarget) {
 	}
 	entry := a.editorMetadataEntry(target)
 	doc, code := entry.document, entry.code
+	if id == toggleMarkdownPreview {
+		doc.markdownSource = !doc.markdownSource
+		a.focusSourceEditor(entry)
+		return
+	}
 	doc.bookmarks = normalizeBookmarks(doc.bookmarks, code.Buffer.LineCount())
 	line := code.CursorPos().Line
 	switch id {
@@ -179,14 +189,14 @@ func (a *Workspace) runEditorMetadata(id commandID, target commandTarget) {
 			}
 		}
 		code.GoTo(editor.Pos{Line: doc.bookmarks[i]})
-		a.focusBookmarkEditor(entry)
+		a.focusSourceEditor(entry)
 	case goBookmark:
 		code.GoTo(editor.Pos{Line: target.index})
-		a.focusBookmarkEditor(entry)
+		a.focusSourceEditor(entry)
 	}
 }
 
-func (a *Workspace) focusBookmarkEditor(entry *tab) {
+func (a *Workspace) focusSourceEditor(entry *tab) {
 	if split := a.repo().split; split == nil || split.code != entry.code {
 		a.activate(entry.id)
 	}
