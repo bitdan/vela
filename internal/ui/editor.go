@@ -409,9 +409,10 @@ func (a *Workspace) tabContent(c *ui.Context, p tokens, entry *tab) {
 	}
 	heading(c, p, entry.path, entry.context)
 	if entry.code != nil {
-		entry := *entry
-		a.prepareEditorMetadata(&entry, p)
+		a.prepareEditorMetadata(entry, p)
 		entry.code.Font, entry.code.TabSize = a.editorPreferences()
+		entry.prepareMarkdownEditor()
+		entry := *entry
 		target := annotationTarget(&entry)
 		entry.code.ContextMenu = func(m *ui.Menu) {
 			if a.annotationState(&entry) != nil {
@@ -422,6 +423,10 @@ func (a *Workspace) tabContent(c *ui.Context, p tokens, entry *tab) {
 			m.Separator()
 			a.editorBookmarkMenu(m, target)
 			a.menu(m, fileType, target)
+			if isMarkdownPath(entry.path) {
+				a.menuNamed(m, toggleMarkdownPreview, target, "Markdown Live Preview", "").
+					Checked(entry.markdownRendered)
+			}
 			m.Separator()
 			if a.Model.Active().Repository.Root != "" {
 				a.menu(m, saveSourceFile, commandTarget{tabID: entry.id})

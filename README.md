@@ -10,6 +10,8 @@ Windows 使用 PowerShell 7，安装 Go 1.27.3 或更新版本，并确保 Git �
 go run ./cmd/vela
 ```
 
+打开 Markdown 文件时，编辑器会原地显示标题、强调、列表和可勾选的任务框。光标所在行显示源码标记。右键切换 **Markdown Live Preview**，使用 **Ctrl+S** 保存原始 Markdown。
+
 ## 构建
 
 构建工具是 MyGo 自带的 `mygo` 命令行，版本跟随 `go.mod` 锁定的 MyGo，不需要单独安装。项目配置在 [mygo.json](mygo.json)。
